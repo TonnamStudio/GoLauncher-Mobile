@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone)]
 pub struct LauncherPaths {
     pub root: PathBuf,
+    pub exec_root: PathBuf,
     pub db_file: PathBuf,
     pub profiles_dir: PathBuf,
     pub shared_assets: PathBuf,
@@ -17,20 +18,29 @@ pub struct LauncherPaths {
 
 impl LauncherPaths {
     pub fn from_root(base: &Path) -> anyhow::Result<Self> {
+        Self::from_roots(base, base)
+    }
+
+    /// `base` holds game data (`instances/`, `shared/`, `cache/`), while `exec_base`
+    /// points to Android's internal executable `context.filesDir` (not mounted `noexec`)
+    /// so `dlopen` on ARM64 OpenJDK `libjvm.so` and renderer `.so` plugins always succeeds!
+    pub fn from_roots(base: &Path, exec_base: &Path) -> anyhow::Result<Self> {
         let root = base.to_path_buf();
+        let exec_root = exec_base.to_path_buf();
         let db_file = root.join("golauncher_mobile.db");
         let profiles_dir = root.join("instances");
         let shared = root.join("shared");
         let shared_assets = shared.join("assets");
         let shared_libraries = shared.join("libraries");
         let shared_versions = shared.join("versions");
-        let runtimes_arm64 = root.join("runtimes").join("arm64-v8a");
-        let renderers_arm64 = root.join("renderers").join("arm64-v8a");
+        let runtimes_arm64 = exec_root.join("runtimes").join("arm64-v8a");
+        let renderers_arm64 = exec_root.join("renderers").join("arm64-v8a");
         let cache_downloads = root.join("cache").join("downloads");
         let gosync_dir = root.join("gosync");
 
         for d in [
             &root,
+            &exec_root,
             &profiles_dir,
             &shared_assets,
             &shared_libraries,
@@ -45,6 +55,7 @@ impl LauncherPaths {
 
         Ok(Self {
             root,
+            exec_root,
             db_file,
             profiles_dir,
             shared_assets,

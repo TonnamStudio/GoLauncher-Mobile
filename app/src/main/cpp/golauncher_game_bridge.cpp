@@ -358,33 +358,43 @@ Java_com_tonnamstudio_golauncher_engine_NativeGameBridge_nativeLaunchEmbeddedOpe
     const std::vector<std::string> jli_candidates = {
         java_home + "/lib/libjli.so",
         java_home + "/lib/jli/libjli.so",
-        java_home + "/jre/lib/aarch64/jli/libjli.so"
+        java_home + "/jre/lib/aarch64/jli/libjli.so",
+        java_home + "/jre/lib/aarch64/libjli.so"
     };
     for (const auto& cand : jli_candidates) {
         if (access(cand.c_str(), R_OK) == 0) {
-            dlopen(cand.c_str(), RTLD_NOW | RTLD_GLOBAL);
-            break;
+            void* jli_h = dlopen(cand.c_str(), RTLD_NOW | RTLD_GLOBAL);
+            if (jli_h) {
+                write_log("[GoLauncherEngine] Loaded ARM64 OpenJDK libjli.so: " + cand);
+                break;
+            }
         }
     }
 
     const std::vector<std::string> jvm_candidates = {
         java_home + "/lib/server/libjvm.so",
-        java_home + "/jre/lib/aarch64/server/libjvm.so"
+        java_home + "/jre/lib/aarch64/server/libjvm.so",
+        java_home + "/lib/aarch64/server/libjvm.so"
     };
     void* jvm_handle = nullptr;
+    std::string last_dl_err;
     for (const auto& cand : jvm_candidates) {
         if (access(cand.c_str(), R_OK) == 0) {
             jvm_handle = dlopen(cand.c_str(), RTLD_NOW | RTLD_GLOBAL);
             if (jvm_handle) {
                 write_log("[GoLauncherEngine] Loaded ARM64 OpenJDK libjvm.so: " + cand);
                 break;
+            } else {
+                const char* err = dlerror();
+                if (err) last_dl_err = err;
             }
         }
     }
 
     if (!jvm_handle) {
-        write_log("[GoLauncherEngine] ERROR: ARM64 OpenJDK runtime not installed at " + java_home +
-                  ". Install the required Java runtime in Options & Runtimes first.");
+        write_log("[GoLauncherEngine] ERROR: Failed to load ARM64 OpenJDK runtime at " + java_home +
+                  (last_dl_err.empty() ? "" : (" (" + last_dl_err + ")")) +
+                  ". Install or reinstall the required Java runtime in Options -> ARM64 Java Runtimes.");
         return -2;
     }
 

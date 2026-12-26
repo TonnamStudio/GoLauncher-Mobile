@@ -386,3 +386,14 @@ pub struct MobileUpdateInfo {
     pub asset_name: Option<String>,
     pub repo: String,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JavaRuntimeStatus {
+    pub major: u32,
+    pub label: String,
+    pub subtitle: String,
+    pub installed: bool,
+    pub archive_size_mb: u32,
+    pub install_dir: String,
+}

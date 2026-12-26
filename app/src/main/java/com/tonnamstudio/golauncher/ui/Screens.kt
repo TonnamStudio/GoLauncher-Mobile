@@ -19,6 +19,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -627,7 +628,7 @@ private fun AddContentHubTab(state: LauncherUiState, vm: LauncherViewModel) {
                     focusManager.clearFocus()
                     vm.searchHubForInstallation()
                 }) {
-                    Icon(Icons.Default.ArrowForward, contentDescription = "Search", tint = GoEmerald)
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Search", tint = GoEmerald)
                 }
             },
             singleLine = true,
@@ -873,11 +874,71 @@ private fun RendererAndJvmSettingsTab(
     var resScale by remember(profile.id) { mutableIntStateOf(profile.resolutionScale) }
     var gcMode by remember(profile.id) { mutableStateOf(profile.gcMode) }
     var jvmArgs by remember(profile.id) { mutableStateOf(profile.jvmArgs.orEmpty()) }
+    val reqJavaMajor = remember(profile.gameVersion) { requiredJavaMajorForMc(profile.gameVersion) }
+    val matchingJavaRt = state.javaRuntimes.find { it.major == reqJavaMajor }
+    val isInstallingReqJava = state.installingJavaMajor == reqJavaMajor
 
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // Required ARM64 OpenJDK Runtime Card for this Installation
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(GoCardBg)
+                .border(
+                    1.dp,
+                    if (matchingJavaRt?.installed == true) Color(0x6610B981) else Color(0x66F59E0B),
+                    RoundedCornerShape(14.dp)
+                )
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "Required Runtime: ARM64 OpenJDK $reqJavaMajor",
+                        color = Color.White,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 14.sp
+                    )
+                    Text(
+                        if (matchingJavaRt?.installed == true)
+                            "Installed in internal executable storage • Ready to launch"
+                        else
+                            "Auto-downloads when you tap Play, or install right now (~${matchingJavaRt?.archiveSizeMb ?: 28} MB)",
+                        color = Color(0xFF94A3B8),
+                        fontSize = 12.sp
+                    )
+                }
+                MetaPill(
+                    if (matchingJavaRt?.installed == true) "Installed ✓" else "Missing",
+                    if (matchingJavaRt?.installed == true) Color(0x2610B981) else Color(0x26F59E0B),
+                    if (matchingJavaRt?.installed == true) GoEmerald else GoAmber
+                )
+            }
+            if (matchingJavaRt?.installed != true) {
+                Button(
+                    enabled = state.installingJavaMajor == null && !state.isBusyTask,
+                    onClick = { vm.installJavaRuntime(reqJavaMajor) },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().height(42.dp)
+                ) {
+                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (isInstallingReqJava) "Installing OpenJDK $reqJavaMajor..." else "Install OpenJDK $reqJavaMajor Now",
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            }
+        }
         state.gpuRecommendation?.let { rec ->
             Column(
                 modifier = Modifier
@@ -1050,7 +1111,7 @@ fun BrowseModpacksWorkspaceScreen(state: LauncherUiState, vm: LauncherViewModel)
                     focusManager.clearFocus()
                     vm.searchModpacks()
                 }) {
-                    Icon(Icons.Default.ArrowForward, contentDescription = "Search", tint = GoEmerald)
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Search", tint = GoEmerald)
                 }
             },
             singleLine = true,
@@ -1281,6 +1342,10 @@ fun OptionsWorkspaceScreen(state: LauncherUiState, vm: LauncherViewModel) {
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        if (state.activeProgress != null) {
+            LiveDownloadBanner(state.activeProgress)
+        }
+
         // 1. App Version & 1-Click APK Updater Card
         Column(
             modifier = Modifier
@@ -1294,7 +1359,7 @@ fun OptionsWorkspaceScreen(state: LauncherUiState, vm: LauncherViewModel) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 ProfileAvatarIcon("builtin:golauncher", size = 48.dp)
                 Column(Modifier.weight(1f)) {
-                    Text("GoLauncher Mobile v1.0.1", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                    Text("GoLauncher Mobile v${state.version}", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
                     Text("TonnamStudio/GoLauncher-Mobile", color = Color(0xFF94A3B8), fontSize = 12.sp)
                 }
             }
@@ -1307,6 +1372,137 @@ fun OptionsWorkspaceScreen(state: LauncherUiState, vm: LauncherViewModel) {
                 Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(if (state.checkingUpdate) "Checking GitHub..." else "Check for App Updates", fontWeight = FontWeight.ExtraBold)
+            }
+        }
+
+        // 2. ARM64 Java Runtimes (1-Tap OpenJDK 8 / 17 / 21 / 25 Installer!)
+        val missingJavaCount = state.javaRuntimes.count { !it.installed }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(GoCardBg)
+                .border(1.dp, Color(0x5506B6D4), RoundedCornerShape(16.dp))
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("ARM64 Java Runtimes (OpenJDK)", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                    Text(
+                        "Auto-installs when you tap Play, or download any Java version below in 1 tap.",
+                        color = Color(0xFF94A3B8),
+                        fontSize = 12.sp
+                    )
+                }
+                MetaPill(
+                    "${state.javaRuntimes.count { it.installed }}/${state.javaRuntimes.size} Ready",
+                    Color(0x2606B6D4),
+                    GoCyan
+                )
+            }
+
+            if (missingJavaCount > 0) {
+                Button(
+                    enabled = state.installingJavaMajor == null && !state.isBusyTask,
+                    onClick = { vm.installAllMissingJavaRuntimes() },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().height(44.dp)
+                ) {
+                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (state.installingJavaMajor != null)
+                            "Installing OpenJDK ${state.installingJavaMajor}..."
+                        else
+                            "Install All Missing Java Runtimes ($missingJavaCount)",
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            }
+
+            state.javaRuntimes.forEach { rt ->
+                val isInstallingThis = state.installingJavaMajor == rt.major
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF0B0F18))
+                        .border(
+                            1.dp,
+                            if (rt.installed) Color(0x4410B981) else GoCardBorder,
+                            RoundedCornerShape(14.dp)
+                        )
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(rt.label, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                            Text(rt.subtitle, color = Color(0xFF94A3B8), fontSize = 11.sp)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        MetaPill(
+                            if (rt.installed) "Installed ✓" else "~${rt.archiveSizeMb} MB",
+                            if (rt.installed) Color(0x2610B981) else Color(0x26F59E0B),
+                            if (rt.installed) GoEmerald else GoAmber
+                        )
+                    }
+
+                    if (!rt.installed) {
+                        Button(
+                            enabled = state.installingJavaMajor == null && !state.isBusyTask,
+                            onClick = { vm.installJavaRuntime(rt.major, forceReinstall = false) },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth().height(40.dp)
+                        ) {
+                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (isInstallingThis) "Downloading & Extracting..." else "Install Java ${rt.major}",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 13.sp
+                            )
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                enabled = state.installingJavaMajor == null && !state.isBusyTask,
+                                onClick = { vm.installJavaRuntime(rt.major, forceReinstall = true) },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f).height(38.dp)
+                            ) {
+                                Text(
+                                    if (isInstallingThis) "Reinstalling..." else "Reinstall",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            OutlinedButton(
+                                enabled = state.installingJavaMajor == null && !state.isBusyTask,
+                                onClick = { vm.removeJavaRuntime(rt.major) },
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = GoRose),
+                                modifier = Modifier.height(38.dp)
+                            ) {
+                                Icon(Icons.Default.DeleteOutline, contentDescription = "Delete", modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Remove", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -1464,7 +1660,7 @@ fun OptionsWorkspaceScreen(state: LauncherUiState, vm: LauncherViewModel) {
             }
         }
 
-        // 4. Collapsible Runtime & Console Diagnostics Card
+        // 5. Collapsible Diagnostic Console Card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1479,34 +1675,12 @@ fun OptionsWorkspaceScreen(state: LauncherUiState, vm: LauncherViewModel) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("ARM64 Runtimes & Diagnostic Console", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                Text("Engine Diagnostic Console", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
                 Icon(
                     if (showLogsSection) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                     contentDescription = null,
                     tint = Color.LightGray
                 )
-            }
-
-            state.runtimeStatuses.forEach { rt ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFF0B0F18))
-                        .padding(10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(rt.label, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        Text(rt.subtitle, color = Color.Gray, fontSize = 11.sp)
-                    }
-                    MetaPill(
-                        if (rt.installed) "Ready" else "Not Installed",
-                        if (rt.installed) Color(0x2610B981) else Color(0x26F59E0B),
-                        if (rt.installed) GoEmerald else GoAmber
-                    )
-                }
             }
 
             if (showLogsSection) {
@@ -1527,4 +1701,26 @@ fun OptionsWorkspaceScreen(state: LauncherUiState, vm: LauncherViewModel) {
 
         Spacer(Modifier.height(24.dp))
     }
+}
+
+private fun requiredJavaMajorForMc(mcVersion: String): Int {
+    val v = mcVersion.trim()
+    if (v.startsWith("26.") || v.startsWith("26w") || v.startsWith("27.")) return 25
+    val parts = v.split('.', '-')
+    if (parts.size >= 2) {
+        val first = parts[0].toIntOrNull()
+        if (first != null) {
+            if (first >= 26) return 25
+            if (first == 1) {
+                val minor = parts[1].toIntOrNull() ?: 21
+                val patch = parts.getOrNull(2)?.toIntOrNull() ?: 0
+                return when {
+                    minor >= 21 || (minor == 20 && patch >= 5) -> 21
+                    minor >= 17 -> 17
+                    else -> 8
+                }
+            }
+        }
+    }
+    return 21
 }

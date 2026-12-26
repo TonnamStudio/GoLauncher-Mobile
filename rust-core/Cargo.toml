@@ -1,7 +1,7 @@
 [package]
 name = "golauncher_core"
-version = "1.0.1"
-description = "GoLauncher Mobile Native ARM64 Core Engine (Unified Hub, 64-Thread Downloader, GoSync, Mobile Optimizer)"
+version = "1.0.2"
+description = "GoLauncher Mobile Native ARM64 Core Engine (Unified Hub, 64-Thread Downloader, Auto ARM64 OpenJDK Installer, GoSync)"
 authors = ["Tonnam Studio"]
 edition = "2021"
 
@@ -29,6 +29,8 @@ chrono = { version = "0.4", features = ["serde"] }
 anyhow = "1.0"
 urlencoding = "2.1"
 regex = "1.11"
+tar = "0.4"
+lzma-rust2 = "0.27"
 
 [profile.release]
 opt-level = 3

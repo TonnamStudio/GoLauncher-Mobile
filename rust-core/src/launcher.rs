@@ -1,6 +1,7 @@
 use crate::downloader::{
     download_batch, download_single_file_with_progress, DownloadTaskItem,
 };
+use crate::java_runtime::{ensure_mobile_java_runtime, normalize_supported_java_major};
 use crate::models::{
     CrashReportAdvice, GameProfile, MinecraftVersionEntry, MobileLaunchSpec,
     MobileLauncherSettings, ModLoaderType, PlayerAccount, QuickPlayTarget,
@@ -682,11 +683,16 @@ pub async fn prepare_and_build_mobile_launch_spec(
     )
     .await?;
 
-    let java_major = vanilla_json
+    let raw_java_major = vanilla_json
         .pointer("/javaVersion/majorVersion")
         .and_then(|v| v.as_u64())
         .map(|m| m as u32)
         .unwrap_or_else(|| required_java_major(&profile.game_version));
+    let java_major = normalize_supported_java_major(raw_java_major);
+
+    // Automatically download & extract the required ARM64 OpenJDK runtime if not yet installed!
+    let installed_jre_dir =
+        ensure_mobile_java_runtime(progress, client, paths, java_major, false).await?;
 
     let effective_json = match profile.loader {
         ModLoaderType::Vanilla => vanilla_json,
@@ -869,11 +875,7 @@ pub async fn prepare_and_build_mobile_launch_spec(
         }
     }
 
-    let java_home_dir = paths
-        .runtimes_arm64
-        .join(format!("jre-{java_major}"))
-        .to_string_lossy()
-        .to_string();
+    let java_home_dir = installed_jre_dir.to_string_lossy().to_string();
 
     progress.emit(
         "mobile-launch-ready",

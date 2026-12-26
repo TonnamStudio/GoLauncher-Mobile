@@ -4,6 +4,7 @@ pub mod content;
 pub mod db;
 pub mod downloader;
 pub mod gosync;
+pub mod java_runtime;
 pub mod launcher;
 pub mod models;
 pub mod optimizer;
@@ -30,6 +31,9 @@ use downloader::{download_single_file, DownloadTaskItem};
 use gosync::{
     apply_gosync_manifest, build_gosync_manifest, host_gosync_lan_one_shot,
     pull_gosync_from_lan_peer, save_gosync_manifest_file,
+};
+use java_runtime::{
+    ensure_mobile_java_runtime, list_java_runtimes, remove_mobile_java_runtime,
 };
 use jni::objects::{JClass, JString};
 use jni::sys::jstring;
@@ -73,12 +77,18 @@ fn err_json(msg: impl ToString) -> String {
         .unwrap_or_else(|_| "{\"ok\":false,\"error\":\"Internal error\"}".to_string())
 }
 
-pub fn init_core_engine(base_dir: &str) -> Result<&'static CoreEngine, String> {
+pub fn init_core_engine(base_dir: &str, exec_dir: &str) -> Result<&'static CoreEngine, String> {
     if let Some(existing) = CORE_ENGINE.get() {
         return Ok(existing);
     }
 
-    let paths = LauncherPaths::from_root(&PathBuf::from(base_dir)).map_err(|e| e.to_string())?;
+    let exec_target = if exec_dir.trim().is_empty() {
+        base_dir
+    } else {
+        exec_dir
+    };
+    let paths = LauncherPaths::from_roots(&PathBuf::from(base_dir), &PathBuf::from(exec_target))
+        .map_err(|e| e.to_string())?;
     let db = Arc::new(
         Database::open(&paths.db_file, &paths.root.to_string_lossy()).map_err(|e| e.to_string())?,
     );
@@ -88,10 +98,14 @@ pub fn init_core_engine(base_dir: &str) -> Result<&'static CoreEngine, String> {
         .build()
         .map_err(|e| e.to_string())?;
     let http = reqwest::Client::builder()
-        .user_agent("TonnamStudio/GoLauncher-Mobile/1.0.0 (Android; arm64-v8a)")
+        .user_agent(concat!(
+            "TonnamStudio/GoLauncher-Mobile/",
+            env!("CARGO_PKG_VERSION"),
+            " (Android; arm64-v8a)"
+        ))
         .pool_max_idle_per_host(64)
         .tcp_nodelay(true)
-        .connect_timeout(Duration::from_secs(12))
+        .connect_timeout(Duration::from_secs(15))
         .build()
         .map_err(|e| e.to_string())?;
 
@@ -763,6 +777,37 @@ fn dispatch_inner(core: &CoreEngine, method: &str, args: &Value) -> anyhow::Resu
             Ok(ok_json(synced))
         }
 
+        // ARM64 OpenJDK Runtime Manager (Java 8 / 17 / 21 / 25)
+        "list_java_runtimes" => Ok(ok_json(list_java_runtimes(&core.paths))),
+
+        "install_java_runtime" => {
+            let major = args
+                .get("major")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(21) as u32;
+            let force = args
+                .get("forceReinstall")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let _installed_dir = core.rt.block_on(ensure_mobile_java_runtime(
+                &core.progress,
+                &core.http,
+                &core.paths,
+                major,
+                force,
+            ))?;
+            Ok(ok_json(list_java_runtimes(&core.paths)))
+        }
+
+        "remove_java_runtime" => {
+            let major = args
+                .get("major")
+                .and_then(|v| v.as_u64())
+                .ok_or_else(|| anyhow::anyhow!("Missing major"))? as u32;
+            remove_mobile_java_runtime(&core.paths, major)?;
+            Ok(ok_json(list_java_runtimes(&core.paths)))
+        }
+
         // In-App GitHub `.apk` Self-Updater!
         "check_mobile_update" => {
             let repo = str_arg(args, "repo");
@@ -799,6 +844,7 @@ pub extern "system" fn Java_com_tonnamstudio_golauncher_core_RustCoreBridge_nati
     mut env: JNIEnv<'local>,
     _class: JClass<'local>,
     base_dir: JString<'local>,
+    exec_dir: JString<'local>,
 ) -> jstring {
     let dir_str: String = match env.get_string(&base_dir) {
         Ok(s) => s.into(),
@@ -809,10 +855,15 @@ pub extern "system" fn Java_com_tonnamstudio_golauncher_core_RustCoreBridge_nati
                 .into_raw()
         }
     };
-    let resp = match init_core_engine(&dir_str) {
+    let exec_str: String = env
+        .get_string(&exec_dir)
+        .map(Into::into)
+        .unwrap_or_else(|_| dir_str.clone());
+    let resp = match init_core_engine(&dir_str, &exec_str) {
         Ok(_) => ok_json(json!({
             "version": current_mobile_version(),
-            "baseDir": dir_str
+            "baseDir": dir_str,
+            "execDir": exec_str
         })),
         Err(e) => err_json(e),
     };

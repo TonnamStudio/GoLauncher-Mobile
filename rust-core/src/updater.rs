@@ -198,7 +198,7 @@ pub async fn check_github_mobile_update(
             current_version: current.clone(),
             latest_version: current,
             has_update: false,
-            release_title: "GoLauncher Mobile 1.0.0".to_string(),
+            release_title: format!("GoLauncher Mobile {}", env!("CARGO_PKG_VERSION")),
             release_notes: "Up to date.".to_string(),
             published_at: String::new(),
             html_url: format!("https://github.com/{repo}/releases"),

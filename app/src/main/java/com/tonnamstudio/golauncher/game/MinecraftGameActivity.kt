@@ -101,7 +101,7 @@ class MinecraftGameActivity : ComponentActivity(), SensorEventListener {
         val hudOpacity = intent.getIntExtra("HUD_OPACITY", 78).coerceIn(20, 100) / 100f
         val hudScale = intent.getIntExtra("HUD_SCALE", 100).coerceIn(70, 150) / 100f
         gyroEnabled = intent.getBooleanExtra("GYRO_ENABLED", false)
-        val baseDataDir = intent.getStringExtra("BASE_DATA_DIR") ?: filesDir.absolutePath
+        val execDataDir = intent.getStringExtra("EXEC_DATA_DIR") ?: filesDir.absolutePath
 
         val spec = runCatching {
             RustCoreBridge.json.decodeFromString(MobileLaunchSpec.serializer(), specJson)
@@ -126,7 +126,7 @@ class MinecraftGameActivity : ComponentActivity(), SensorEventListener {
             GoLauncherTheme {
                 IsolatedGameScreen(
                     spec = spec,
-                    baseDataDir = baseDataDir,
+                    execDataDir = execDataDir,
                     nativeLibDir = applicationInfo.nativeLibraryDir,
                     logFile = logFile,
                     hudOpacity = hudOpacity,
@@ -215,7 +215,7 @@ class MinecraftGameActivity : ComponentActivity(), SensorEventListener {
 @Composable
 private fun IsolatedGameScreen(
     spec: MobileLaunchSpec,
-    baseDataDir: String,
+    execDataDir: String,
     nativeLibDir: String,
     logFile: File,
     hudOpacity: Float,
@@ -256,20 +256,32 @@ private fun IsolatedGameScreen(
                     NativeGameBridge.nativeSetEnvironment(pair[0], pair[1])
                 }
             }
+            val jreLibPaths = listOf(
+                "${spec.javaHomeDir}/lib",
+                "${spec.javaHomeDir}/lib/server",
+                "${spec.javaHomeDir}/lib/jli",
+                "${spec.javaHomeDir}/jre/lib/aarch64",
+                "${spec.javaHomeDir}/jre/lib/aarch64/server",
+                "${spec.javaHomeDir}/jre/lib/aarch64/jli",
+                nativeLibDir
+            ).joinToString(":")
+
             NativeGameBridge.nativeSetEnvironment("JAVA_HOME", spec.javaHomeDir)
+            NativeGameBridge.nativeSetEnvironment("LD_LIBRARY_PATH", jreLibPaths)
             NativeGameBridge.nativeSetEnvironment("HOME", spec.gameDir)
 
             val rendererSo = MobileRuntimeManager.resolveRendererLibraryPath(
-                baseDataDir = baseDataDir,
+                baseDataDir = execDataDir,
                 nativeLibDir = nativeLibDir,
                 backend = spec.rendererBackend
             )
 
             val fullJvmOpts = buildList {
                 addAll(spec.jvmArgs)
+                add("-Djava.home=${spec.javaHomeDir}")
                 add("-Djava.class.path=${spec.classpath}")
                 add("-Duser.dir=${spec.gameDir}")
-                add("-Djava.library.path=$nativeLibDir")
+                add("-Djava.library.path=$jreLibPaths")
             }.toTypedArray()
 
             val rc = NativeGameBridge.nativeLaunchEmbeddedOpenJdk(

@@ -245,3 +245,13 @@ data class GoSyncLanHostResult(
     val port: Int,
     val syncUuid: String
 )
+
+@Serializable
+data class JavaRuntimeStatus(
+    val major: Int,
+    val label: String,
+    val subtitle: String,
+    val installed: Boolean,
+    val archiveSizeMb: Int = 28,
+    val installDir: String
+)

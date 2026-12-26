@@ -7,11 +7,11 @@
 **High-Performance Minecraft: Java Edition Launcher for Android (ARM64)**  
 *Built by Tonnam Studio*
 
-[![Version](https://img.shields.io/badge/version-1.0.1-10b981?style=for-the-badge)](https://github.com/TonnamStudio/GoLauncher-Mobile)
-[![Platform](https://img.shields.io/badge/platform-Android%20ARM64-0ea5e9?style=for-the-badge)](apk/GoLauncher-Mobile_1.0.1_arm64-v8a.apk)
+[![Version](https://img.shields.io/badge/version-1.0.2-10b981?style=for-the-badge)](https://github.com/TonnamStudio/GoLauncher-Mobile)
+[![Platform](https://img.shields.io/badge/platform-Android%20ARM64-0ea5e9?style=for-the-badge)](apk/GoLauncher-Mobile_1.0.2_arm64-v8a.apk)
 [![Engine](https://img.shields.io/badge/Core-Rust%20ARM64%20%2B%20NDK%20C%2B%2B17%20%2B%20Compose-f59e0b?style=for-the-badge)](https://github.com/TonnamStudio/GoLauncher-Mobile)
 
-[**⬇ Download GoLauncher Mobile 1.0.1 (.apk)**](https://github.com/TonnamStudio/GoLauncher-Mobile/raw/main/apk/GoLauncher-Mobile_1.0.1_arm64-v8a.apk) · [**GitHub Releases**](https://github.com/TonnamStudio/GoLauncher-Mobile/releases) · [**GoLauncher PC**](https://github.com/TonnamStudio/GoLauncher)
+[**⬇ Download GoLauncher Mobile 1.0.2 (.apk)**](https://github.com/TonnamStudio/GoLauncher-Mobile/raw/main/apk/GoLauncher-Mobile_1.0.2_arm64-v8a.apk) · [**GitHub Releases**](https://github.com/TonnamStudio/GoLauncher-Mobile/releases) · [**GoLauncher PC**](https://github.com/TonnamStudio/GoLauncher)
 
 </div>
 
@@ -38,7 +38,8 @@
 
 ## 🌐 Feature Parity with GoLauncher PC & `GoSync`
 
-- **2-Pane CurseForge × Prism English UI**: Adaptive two-pane workspace on landscape phones & tablets (with compact icon rail in portrait).
+- **Auto & 1-Tap ARM64 OpenJDK Installer**: Automatically downloads and extracts Android Bionic ARM64 **Java 8, Java 17, Java 21, and Java 25** runtimes into executable internal storage when you tap **Play** (plus 1-tap manual install/reinstall/remove in **Options → ARM64 Java Runtimes**).
+- **Mobile-First Touchscreen English UI**: Full-width Portrait layout with Bottom Navigation Bar + `+ New` FAB and Notch-Safe Landscape/Tablet `NavigationRail`.
 - **Unified Content Hub**: Simultaneous search across **Modrinth + CurseForge + GitHub Releases** with Cross-Platform Deduplication, Modpack Version Picker, and Cross-Source Dependency Resolver.
 - **All Modloaders & Versions**: Full support for **Vanilla, Fabric, Quilt, NeoForge, and Forge** across legacy `1.8.9` / `1.12.2` up to `1.21.x` and **Minecraft `26.x+`**.
 - **1-Click Microsoft & Offline Auth**: Sign in with Microsoft via embedded OAuth2 popup (zero Client ID setup required) or create deterministic UUID v3 Offline accounts.
@@ -49,7 +50,7 @@
 
 ## 📥 Installation
 
-1. Download [**`GoLauncher-Mobile_1.0.1_arm64-v8a.apk`**](https://github.com/TonnamStudio/GoLauncher-Mobile/raw/main/apk/GoLauncher-Mobile_1.0.1_arm64-v8a.apk) onto your Android device (`Android 8.0+`, `64-bit ARM`).
+1. Download [**`GoLauncher-Mobile_1.0.2_arm64-v8a.apk`**](https://github.com/TonnamStudio/GoLauncher-Mobile/raw/main/apk/GoLauncher-Mobile_1.0.2_arm64-v8a.apk) onto your Android device (`Android 8.0+`, `64-bit ARM`).
 2. Open the `.apk` to install **GoLauncher**.
 3. Future updates can be downloaded and installed directly inside GoLauncher via the **Update** button in the bottom-left sidebar.
 

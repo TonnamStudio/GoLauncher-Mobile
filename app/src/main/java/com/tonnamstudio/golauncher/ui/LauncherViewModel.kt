@@ -9,8 +9,6 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.tonnamstudio.golauncher.core.*
-import com.tonnamstudio.golauncher.engine.MobileRuntimeManager
-import com.tonnamstudio.golauncher.engine.MobileRuntimeStatus
 import com.tonnamstudio.golauncher.engine.NativeGameBridge
 import com.tonnamstudio.golauncher.game.MinecraftGameActivity
 import kotlinx.coroutines.Job
@@ -48,8 +46,8 @@ enum class InstallationTab(val title: String) {
 
 data class LauncherUiState(
     val isBooting: Boolean = true,
-    val bootStage: String = "Initializing GoLauncher Mobile 1.0.1...",
-    val version: String = "1.0.1",
+    val bootStage: String = "Initializing GoLauncher Mobile 1.0.2...",
+    val version: String = "1.0.2",
     val detectedGpu: String = "Detecting Mobile GPU...",
     val deviceRamMb: Int = 8192,
     val localLanIp: String = "127.0.0.1",
@@ -63,7 +61,8 @@ data class LauncherUiState(
     val accounts: List<PlayerAccount> = emptyList(),
     val settings: MobileLauncherSettings = MobileLauncherSettings(),
     val mcVersions: List<MinecraftVersionEntry> = emptyList(),
-    val runtimeStatuses: List<MobileRuntimeStatus> = emptyList(),
+    val javaRuntimes: List<JavaRuntimeStatus> = emptyList(),
+    val installingJavaMajor: Int? = null,
 
     val installedItems: List<InstalledContent> = emptyList(),
     val worlds: List<WorldSaveEntry> = emptyList(),
@@ -108,6 +107,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
 
     private var progressJob: Job? = null
     private lateinit var baseDataDir: String
+    private lateinit var internalExecDir: String
 
     init {
         bootLauncher()
@@ -119,6 +119,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             val rootFile = ctx.getExternalFilesDir(null) ?: File(ctx.filesDir, "golauncher")
             rootFile.mkdirs()
             baseDataDir = rootFile.absolutePath
+            internalExecDir = ctx.filesDir.absolutePath
 
             val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
             val memInfo = ActivityManager.MemoryInfo()
@@ -129,15 +130,18 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                 .getOrDefault("Mobile OpenGL ES 3.2 GPU")
             val lanIp = detectLanIpv4()
 
-            RustCoreBridge.initialize(baseDataDir).onFailure { err ->
+            RustCoreBridge.initialize(baseDataDir, internalExecDir).onFailure { err ->
                 showToast("Core init error: ${err.message}")
             }
 
+            val coreVer = RustCoreBridge.call<String>("get_version").getOrDefault("1.0.2")
             val settings = RustCoreBridge.call<MobileLauncherSettings>("get_settings")
                 .getOrDefault(MobileLauncherSettings(dataDir = baseDataDir))
             val profiles = RustCoreBridge.call<List<GameProfile>>("list_profiles")
                 .getOrDefault(emptyList())
             val accounts = RustCoreBridge.call<List<PlayerAccount>>("list_accounts")
+                .getOrDefault(emptyList())
+            val runtimes = RustCoreBridge.call<List<JavaRuntimeStatus>>("list_java_runtimes")
                 .getOrDefault(emptyList())
             val gpuRec = RustCoreBridge.call<GpuAutoTuneRecommendation>(
                 "recommend_gpu_profile",
@@ -152,6 +156,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             _state.update {
                 it.copy(
                     isBooting = false,
+                    version = coreVer,
                     detectedGpu = gpuName,
                     deviceRamMb = totalRamMb,
                     localLanIp = lanIp,
@@ -159,7 +164,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                     settings = settings,
                     profiles = profiles,
                     accounts = accounts,
-                    runtimeStatuses = MobileRuntimeManager.listStatuses(baseDataDir)
+                    javaRuntimes = runtimes
                 )
             }
 
@@ -422,6 +427,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
             ).onSuccess { spec ->
+                refreshJavaRuntimes()
                 _state.update { it.copy(isBusyTask = false) }
                 val ctx = getApplication<Application>()
                 val specJson = RustCoreBridge.json.encodeToString(MobileLaunchSpec.serializer(), spec)
@@ -429,6 +435,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     putExtra("LAUNCH_SPEC_JSON", specJson)
                     putExtra("BASE_DATA_DIR", baseDataDir)
+                    putExtra("EXEC_DATA_DIR", internalExecDir)
                     putExtra("HUD_OPACITY", s.settings.touchHudOpacity)
                     putExtra("HUD_SCALE", s.settings.touchHudScale)
                     putExtra("GYRO_ENABLED", s.settings.gyroAimEnabled)
@@ -680,6 +687,100 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun reloadAccounts() {
         RustCoreBridge.call<List<PlayerAccount>>("list_accounts").onSuccess { accs ->
             _state.update { it.copy(accounts = accs) }
+        }
+    }
+
+    // ARM64 OpenJDK Runtime Installer (Java 8 / 17 / 21 / 25)
+    fun refreshJavaRuntimes() {
+        viewModelScope.launch {
+            RustCoreBridge.call<List<JavaRuntimeStatus>>("list_java_runtimes").onSuccess { list ->
+                _state.update { it.copy(javaRuntimes = list) }
+            }
+        }
+    }
+
+    fun installJavaRuntime(major: Int, forceReinstall: Boolean = false) {
+        if (_state.value.installingJavaMajor != null) return
+        viewModelScope.launch {
+            _state.update { it.copy(isBusyTask = true, installingJavaMajor = major) }
+            startProgressPolling()
+            RustCoreBridge.call<List<JavaRuntimeStatus>>(
+                "install_java_runtime",
+                buildJsonObject {
+                    put("major", major)
+                    put("forceReinstall", forceReinstall)
+                }
+            ).onSuccess { list ->
+                _state.update {
+                    it.copy(
+                        javaRuntimes = list,
+                        isBusyTask = false,
+                        installingJavaMajor = null,
+                        consoleLines = it.consoleLines + "[JavaInstaller] ARM64 OpenJDK $major installed & verified."
+                    )
+                }
+                showToast("ARM64 OpenJDK $major is installed & ready!")
+            }.onFailure { err ->
+                _state.update { it.copy(isBusyTask = false, installingJavaMajor = null) }
+                showToast("Java $major install failed: ${err.message}")
+            }
+        }
+    }
+
+    fun installAllMissingJavaRuntimes() {
+        if (_state.value.installingJavaMajor != null) return
+        val missing = _state.value.javaRuntimes.filter { !it.installed }.map { it.major }
+        if (missing.isEmpty()) {
+            showToast("All ARM64 Java runtimes are already installed!")
+            return
+        }
+        viewModelScope.launch {
+            _state.update { it.copy(isBusyTask = true) }
+            for (major in missing) {
+                _state.update { it.copy(installingJavaMajor = major) }
+                startProgressPolling()
+                val res = RustCoreBridge.call<List<JavaRuntimeStatus>>(
+                    "install_java_runtime",
+                    buildJsonObject {
+                        put("major", major)
+                        put("forceReinstall", false)
+                    }
+                )
+                res.onSuccess { list ->
+                    _state.update {
+                        it.copy(
+                            javaRuntimes = list,
+                            consoleLines = it.consoleLines + "[JavaInstaller] ARM64 OpenJDK $major installed & verified."
+                        )
+                    }
+                }.onFailure { err ->
+                    _state.update { it.copy(isBusyTask = false, installingJavaMajor = null) }
+                    showToast("Java $major install failed: ${err.message}")
+                    return@launch
+                }
+            }
+            _state.update { it.copy(isBusyTask = false, installingJavaMajor = null) }
+            showToast("Installed ${missing.size} ARM64 OpenJDK runtimes!")
+        }
+    }
+
+    fun removeJavaRuntime(major: Int) {
+        if (_state.value.installingJavaMajor != null) return
+        viewModelScope.launch {
+            RustCoreBridge.call<List<JavaRuntimeStatus>>(
+                "remove_java_runtime",
+                buildJsonObject { put("major", major) }
+            ).onSuccess { list ->
+                _state.update {
+                    it.copy(
+                        javaRuntimes = list,
+                        consoleLines = it.consoleLines + "[JavaInstaller] Removed ARM64 OpenJDK $major."
+                    )
+                }
+                showToast("Removed ARM64 OpenJDK $major")
+            }.onFailure { err ->
+                showToast("Remove failed: ${err.message}")
+            }
         }
     }
 

@@ -22,7 +22,7 @@ object RustCoreBridge {
     }
 
     @JvmStatic
-    external fun nativeInit(baseDir: String): String
+    external fun nativeInit(baseDir: String, execDir: String): String
 
     @JvmStatic
     external fun nativeInvoke(method: String, payloadJson: String): String
@@ -30,9 +30,9 @@ object RustCoreBridge {
     @JvmStatic
     external fun nativePollProgress(): String
 
-    suspend fun initialize(baseDir: String): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun initialize(baseDir: String, execDir: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            val raw = nativeInit(baseDir)
+            val raw = nativeInit(baseDir, execDir)
             val root = json.parseToJsonElement(raw).jsonObject
             val ok = root["ok"]?.jsonPrimitive?.booleanOrNull ?: false
             if (!ok) {
