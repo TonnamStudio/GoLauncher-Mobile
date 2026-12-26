@@ -1,0 +1,12 @@
+.gradle/
+build/
+app/build/
+app/.cxx/
+local.properties
+rust-core/target/
+release-apk/
+*.iml
+*.keystore
+*.jks
+*.log
+.DS_Store

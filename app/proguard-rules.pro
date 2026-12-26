@@ -1,0 +1,2 @@
+-keep class com.tonnamstudio.golauncher.core.** { *; }
+-keep class com.tonnamstudio.golauncher.engine.** { *; }
