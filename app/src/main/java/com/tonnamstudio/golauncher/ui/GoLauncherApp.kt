@@ -1,5 +1,6 @@
 package com.tonnamstudio.golauncher.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -16,7 +17,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -24,19 +24,17 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tonnamstudio.golauncher.R
 
-private data class SidebarOptionItem(
+private data class NavDestination(
     val section: MobileNavSection,
     val label: String,
-    val subtitle: String,
     val icon: ImageVector
 )
 
-private val SIDEBAR_OPTIONS = listOf(
-    SidebarOptionItem(MobileNavSection.INSTALLATIONS, "Installations", "Instances & Mods", Icons.Default.Inventory2),
-    SidebarOptionItem(MobileNavSection.MODPACKS, "Browse Modpacks", "Modrinth & CurseForge", Icons.Default.Explore),
-    SidebarOptionItem(MobileNavSection.GOSYNC, "GoSync", "PC ↔ Mobile Sync", Icons.Default.Sync),
-    SidebarOptionItem(MobileNavSection.CONSOLE, "Console & Logs", "Live Crash Analyzer", Icons.Default.Terminal),
-    SidebarOptionItem(MobileNavSection.SETTINGS, "Options & Accounts", "Auth, GPU & HUD", Icons.Default.Tune)
+private val NAV_DESTINATIONS = listOf(
+    NavDestination(MobileNavSection.INSTALLATIONS, "Play", Icons.Default.SportsEsports),
+    NavDestination(MobileNavSection.MODPACKS, "Modpacks", Icons.Default.Explore),
+    NavDestination(MobileNavSection.GOSYNC, "GoSync", Icons.Default.Sync),
+    NavDestination(MobileNavSection.SETTINGS, "Options", Icons.Default.Tune)
 )
 
 @Composable
@@ -44,10 +42,19 @@ fun GoLauncherApp(vm: LauncherViewModel = viewModel()) {
     val state by vm.state.collectAsState()
     var showNewInstallationModal by remember { mutableStateOf(false) }
 
+    // Natural Android Back Gesture Handling!
+    BackHandler(enabled = state.openInstallationId != null || state.activeSection != MobileNavSection.INSTALLATIONS) {
+        if (state.openInstallationId != null) {
+            vm.closeInstallation()
+        } else {
+            vm.setSection(MobileNavSection.INSTALLATIONS)
+        }
+    }
+
     if (state.isBooting) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.fillMaxSize().background(GoDarkBg)
+            modifier = Modifier.fillMaxSize().background(GoDarkBg).safeDrawingPadding()
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Image(
@@ -55,7 +62,7 @@ fun GoLauncherApp(vm: LauncherViewModel = viewModel()) {
                     contentDescription = "GoLauncher Mobile",
                     modifier = Modifier.size(76.dp).clip(RoundedCornerShape(18.dp))
                 )
-                Text("GoLauncher Mobile 1.0.0", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+                Text("GoLauncher Mobile", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 19.sp)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CircularProgressIndicator(color = GoEmerald, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
                     Text(state.bootStage, color = GoEmerald, fontSize = 12.sp)
@@ -66,18 +73,66 @@ fun GoLauncherApp(vm: LauncherViewModel = viewModel()) {
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize().background(GoDarkBg)) {
-        val isWideTwoPane = maxWidth >= 600.dp
+        val isLandscapeOrTablet = maxWidth >= 640.dp
+        val activeAcc = state.accounts.find { it.isActive }
+        val showNewFab = state.activeSection == MobileNavSection.INSTALLATIONS && state.openInstallationId == null
 
-        if (isWideTwoPane) {
-            // Strict 2-Pane CurseForge × Prism Layout (Left `Options` Sidebar | Right `Installation` Workspace)
-            Row(modifier = Modifier.fillMaxSize()) {
-                LeftOptionsSidebar(
-                    state = state,
-                    vm = vm,
-                    compact = false
-                )
+        if (isLandscapeOrTablet) {
+            // ================================================================
+            // LANDSCAPE / TABLET LAYOUT: Notch-Safe Navigation Rail + Workspace
+            // ================================================================
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .safeDrawingPadding()
+            ) {
+                NavigationRail(
+                    containerColor = GoSidebarBg,
+                    header = {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(top = 6.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.golauncher_logo),
+                                contentDescription = "GoLauncher",
+                                modifier = Modifier.size(34.dp).clip(RoundedCornerShape(9.dp))
+                            )
+                            if (showNewFab) {
+                                FloatingActionButton(
+                                    onClick = { showNewInstallationModal = true },
+                                    containerColor = GoEmerald,
+                                    contentColor = Color(0xFF04130E),
+                                    modifier = Modifier.size(42.dp)
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = "New Installation")
+                                }
+                            }
+                        }
+                    }
+                ) {
+                    Spacer(Modifier.height(8.dp))
+                    NAV_DESTINATIONS.forEach { dest ->
+                        val selected = state.activeSection == dest.section
+                        NavigationRailItem(
+                            selected = selected,
+                            onClick = { vm.setSection(dest.section) },
+                            icon = { Icon(dest.icon, contentDescription = dest.label) },
+                            label = { Text(dest.label, fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                            colors = NavigationRailItemDefaults.colors(
+                                selectedIconColor = Color(0xFF04130E),
+                                selectedTextColor = GoEmerald,
+                                indicatorColor = GoEmerald,
+                                unselectedIconColor = Color(0xFF94A3B8),
+                                unselectedTextColor = Color(0xFF94A3B8)
+                            )
+                        )
+                    }
+                }
+
                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    ActiveWorkspacePane(
+                    ActiveWorkspaceBody(
                         state = state,
                         vm = vm,
                         onOpenNewDialog = { showNewInstallationModal = true }
@@ -85,15 +140,137 @@ fun GoLauncherApp(vm: LauncherViewModel = viewModel()) {
                 }
             }
         } else {
-            // Portrait Phone Adaptive Layout: Compact Left Icon Rail + Right Workspace (keeps 2-pane feel on narrow screens!)
-            Row(modifier = Modifier.fillMaxSize()) {
-                LeftOptionsSidebar(
-                    state = state,
-                    vm = vm,
-                    compact = true
-                )
-                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    ActiveWorkspacePane(
+            // ================================================================
+            // PORTRAIT PHONE LAYOUT: Full-Width Screen + Top Bar + Bottom Nav!
+            // ================================================================
+            Scaffold(
+                containerColor = GoDarkBg,
+                topBar = {
+                    if (state.openInstallationId == null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(GoSidebarBg)
+                                .statusBarsPadding()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.golauncher_logo),
+                                    contentDescription = "GoLauncher",
+                                    modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp))
+                                )
+                                Column {
+                                    Text(
+                                        text = when (state.activeSection) {
+                                            MobileNavSection.INSTALLATIONS -> "GoLauncher"
+                                            MobileNavSection.MODPACKS -> "Browse Modpacks"
+                                            MobileNavSection.GOSYNC -> "GoSync"
+                                            MobileNavSection.SETTINGS, MobileNavSection.CONSOLE -> "Options"
+                                        },
+                                        color = Color.White,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 17.sp
+                                    )
+                                }
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val upd = state.updateInfo
+                                if (upd != null && upd.hasUpdate) {
+                                    Button(
+                                        onClick = { vm.setUpdateModalOpen(true) },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        shape = RoundedCornerShape(50),
+                                        modifier = Modifier.height(32.dp)
+                                    ) {
+                                        Text("Update", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                                    }
+                                }
+
+                                // Quick Account Chip
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(GoCardBg)
+                                        .border(1.dp, GoCardBorder, RoundedCornerShape(50))
+                                        .clickable { vm.setSection(MobileNavSection.SETTINGS) }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Person,
+                                        contentDescription = null,
+                                        tint = if (activeAcc?.accountType == "microsoft") GoEmerald else GoAmber,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        activeAcc?.username ?: "Sign In",
+                                        color = Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Spacer(Modifier.fillMaxWidth().background(GoSidebarBg).statusBarsPadding())
+                    }
+                },
+                floatingActionButton = {
+                    if (showNewFab) {
+                        ExtendedFloatingActionButton(
+                            onClick = { showNewInstallationModal = true },
+                            containerColor = GoEmerald,
+                            contentColor = Color(0xFF04130E),
+                            icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                            text = { Text("New", fontWeight = FontWeight.ExtraBold) }
+                        )
+                    }
+                },
+                bottomBar = {
+                    if (state.openInstallationId == null) {
+                        NavigationBar(
+                            containerColor = GoSidebarBg,
+                            tonalElevation = 0.dp
+                        ) {
+                            NAV_DESTINATIONS.forEach { dest ->
+                                val selected = state.activeSection == dest.section
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { vm.setSection(dest.section) },
+                                    icon = { Icon(dest.icon, contentDescription = dest.label) },
+                                    label = { Text(dest.label, fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = Color(0xFF04130E),
+                                        selectedTextColor = GoEmerald,
+                                        indicatorColor = GoEmerald,
+                                        unselectedIconColor = Color(0xFF94A3B8),
+                                        unselectedTextColor = Color(0xFF94A3B8)
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            ) { innerPadding ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    ActiveWorkspaceBody(
                         state = state,
                         vm = vm,
                         onOpenNewDialog = { showNewInstallationModal = true }
@@ -102,18 +279,19 @@ fun GoLauncherApp(vm: LauncherViewModel = viewModel()) {
             }
         }
 
-        // Toast Feedback Pill
+        // Floating Toast Feedback Banner (placed safely above bottom nav!)
         state.toastMessage?.let { msg ->
             Box(
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(16.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xEE0F172A))
-                    .border(1.dp, GoEmerald, RoundedCornerShape(12.dp))
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 60.dp, start = 16.dp, end = 16.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xF20F172A))
+                    .border(1.dp, GoEmerald, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
             ) {
-                Text(msg, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text(msg, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -152,7 +330,7 @@ fun GoLauncherApp(vm: LauncherViewModel = viewModel()) {
 }
 
 @Composable
-private fun ActiveWorkspacePane(
+private fun ActiveWorkspaceBody(
     state: LauncherUiState,
     vm: LauncherViewModel,
     onOpenNewDialog: () -> Unit
@@ -167,187 +345,6 @@ private fun ActiveWorkspacePane(
         }
         MobileNavSection.MODPACKS -> BrowseModpacksWorkspaceScreen(state = state, vm = vm)
         MobileNavSection.GOSYNC -> GoSyncWorkspaceScreen(state = state, vm = vm)
-        MobileNavSection.CONSOLE -> ConsoleWorkspaceScreen(state = state)
-        MobileNavSection.SETTINGS -> OptionsWorkspaceScreen(state = state, vm = vm)
-    }
-}
-
-@Composable
-private fun LeftOptionsSidebar(
-    state: LauncherUiState,
-    vm: LauncherViewModel,
-    compact: Boolean
-) {
-    val activeAcc = state.accounts.find { it.isActive }
-    val sidebarWidth = if (compact) 70.dp else 224.dp
-
-    Column(
-        modifier = Modifier
-            .width(sidebarWidth)
-            .fillMaxHeight()
-            .background(GoSidebarBg)
-            .padding(10.dp),
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        // Top Brand + Options Navigation
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.golauncher_logo),
-                    contentDescription = "GoLauncher",
-                    modifier = Modifier.size(28.dp).clip(RoundedCornerShape(7.dp))
-                )
-                if (!compact) {
-                    Text("GoLauncher", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(Color(0x2610B981))
-                            .padding(horizontal = 5.dp, vertical = 1.dp)
-                    ) {
-                        Text("Mobile", color = GoEmerald, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-
-            if (!compact) {
-                Text(
-                    "OPTIONS",
-                    color = Color(0xFF64748B),
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(start = 6.dp, top = 4.dp)
-                )
-            }
-
-            SIDEBAR_OPTIONS.forEach { item ->
-                val selected = state.activeSection == item.section
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = if (compact) Arrangement.Center else Arrangement.spacedBy(10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (selected) Color(0x2610B981) else Color.Transparent)
-                        .border(
-                            1.dp,
-                            if (selected) Color(0x5910B981) else Color.Transparent,
-                            RoundedCornerShape(12.dp)
-                        )
-                        .clickable { vm.setSection(item.section) }
-                        .padding(horizontal = 10.dp, vertical = 10.dp)
-                ) {
-                    Icon(
-                        imageVector = item.icon,
-                        contentDescription = item.label,
-                        tint = if (selected) GoEmerald else Color(0xFF94A3B8),
-                        modifier = Modifier.size(18.dp)
-                    )
-                    if (!compact) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                item.label,
-                                color = if (selected) Color(0xFFA7F3D0) else Color(0xFFCBD5E1),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                item.subtitle,
-                                color = Color(0xFF64748B),
-                                fontSize = 10.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Bottom 1-Click Update Strip + Active Player Account Card
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            val upd = state.updateInfo
-            if (upd != null && upd.hasUpdate) {
-                Button(
-                    onClick = { vm.setUpdateModalOpen(true) },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        if (compact) "UPD" else "Update v${upd.latestVersion}",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                }
-            } else if (!compact) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFF111724))
-                        .border(1.dp, GoCardBorder, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "v${state.version}",
-                        color = Color(0xFF94A3B8),
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace
-                    )
-                    Text(
-                        text = if (state.checkingUpdate) "Checking..." else "Update",
-                        color = GoEmerald,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clickable { vm.checkMobileUpdate(silent = false) }
-                    )
-                }
-            }
-
-            // Active Account Quick Card
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = if (compact) Arrangement.Center else Arrangement.spacedBy(8.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF121826))
-                    .border(1.dp, GoCardBorder, RoundedCornerShape(12.dp))
-                    .clickable { vm.setSection(MobileNavSection.SETTINGS) }
-                    .padding(8.dp)
-            ) {
-                Icon(
-                    Icons.Default.Person,
-                    contentDescription = "Account",
-                    tint = if (activeAcc?.accountType == "microsoft") GoEmerald else GoAmber,
-                    modifier = Modifier.size(20.dp)
-                )
-                if (!compact) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            activeAcc?.username ?: "Sign In",
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            if (activeAcc?.accountType == "microsoft") "Microsoft" else "Offline",
-                            color = Color(0xFF94A3B8),
-                            fontSize = 10.sp
-                        )
-                    }
-                }
-            }
-        }
+        MobileNavSection.CONSOLE, MobileNavSection.SETTINGS -> OptionsWorkspaceScreen(state = state, vm = vm)
     }
 }

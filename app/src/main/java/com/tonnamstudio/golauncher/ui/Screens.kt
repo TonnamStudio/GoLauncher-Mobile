@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalLayoutApi::class)
+
 package com.tonnamstudio.golauncher.ui
 
 import androidx.compose.foundation.background
@@ -6,9 +8,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -19,8 +26,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -28,7 +37,7 @@ import com.tonnamstudio.golauncher.core.*
 import kotlinx.coroutines.launch
 
 // ============================================================================
-// 1. INSTALLATIONS LIST WORKSPACE (CurseForge x Prism 2-Pane Right Workspace)
+// 1. INSTALLATIONS SCREEN (Thumb-Friendly Touch Cards + Responsive 1/2 Columns)
 // ============================================================================
 @Composable
 fun InstallationsWorkspaceScreen(
@@ -36,6 +45,7 @@ fun InstallationsWorkspaceScreen(
     vm: LauncherViewModel,
     onOpenNewDialog: () -> Unit
 ) {
+    val focusManager = LocalFocusManager.current
     var search by remember { mutableStateOf("") }
     val filtered = remember(state.profiles, search) {
         if (search.isBlank()) state.profiles
@@ -47,47 +57,30 @@ fun InstallationsWorkspaceScreen(
     }
 
     Column(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Header Row
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Text("Installations", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
-                Text(
-                    "GPU: ${state.detectedGpu} • Isolated ':game' Zero-UI-RAM Engine",
-                    fontSize = 11.sp,
-                    color = Color(0xFF94A3B8)
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { vm.setSection(MobileNavSection.GOSYNC) }) {
-                    Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text("GoSync", fontSize = 12.sp)
-                }
-                Button(onClick = onOpenNewDialog) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text("New Installation", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
-                }
-            }
-        }
-
         if (state.activeProgress != null) {
             LiveDownloadBanner(state.activeProgress)
         }
 
+        // Clean Mobile Search Input
         OutlinedTextField(
             value = search,
             onValueChange = { search = it },
-            placeholder = { Text("Search installations by name, version, or modloader...") },
+            placeholder = { Text("Search installations...", fontSize = 13.sp) },
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+            trailingIcon = {
+                if (search.isNotEmpty()) {
+                    IconButton(onClick = { search = "" }) {
+                        Icon(Icons.Default.Clear, contentDescription = "Clear")
+                    }
+                }
+            },
             singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
             modifier = Modifier.fillMaxWidth()
         )
 
@@ -96,96 +89,199 @@ fun InstallationsWorkspaceScreen(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxSize()
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(18.dp))
                     .background(GoCardBg)
-                    .border(1.dp, GoCardBorder, RoundedCornerShape(16.dp))
+                    .border(1.dp, GoCardBorder, RoundedCornerShape(18.dp))
                     .padding(24.dp)
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("No Installations Yet", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    ProfileAvatarIcon("builtin:golauncher", size = 60.dp)
                     Text(
-                        "Create a custom Vanilla / Fabric / Quilt / NeoForge / Forge installation, browse Modpacks, or sync from your PC via GoSync.",
-                        color = Color(0xFF94A3B8),
-                        fontSize = 12.sp
+                        "Create Your First Installation",
+                        color = Color.White,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 17.sp
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(onClick = onOpenNewDialog) {
-                            Text("+ New Installation", fontWeight = FontWeight.Bold)
-                        }
-                        OutlinedButton(onClick = { vm.setSection(MobileNavSection.MODPACKS) }) {
-                            Text("Browse Modpacks")
-                        }
+                    Text(
+                        "Run Vanilla, Fabric, NeoForge, Forge, or Quilt with MobileGlues & Generational ZGC — or install a Modpack in one tap.",
+                        color = Color(0xFF94A3B8),
+                        fontSize = 13.sp
+                    )
+                    Button(
+                        onClick = onOpenNewDialog,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Create New Installation", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                    }
+                    OutlinedButton(
+                        onClick = { vm.setSection(MobileNavSection.MODPACKS) },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().height(46.dp)
+                    ) {
+                        Icon(Icons.Default.Explore, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Browse Modpacks", fontWeight = FontWeight.Bold)
                     }
                 }
             }
         } else {
-            LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 310.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(bottom = 84.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
                 items(filtered, key = { it.id }) { prof ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(GoCardBg)
-                            .border(1.dp, GoCardBorder, RoundedCornerShape(14.dp))
-                            .clickable { vm.openInstallation(prof.id) }
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            ProfileAvatarIcon(prof.icon, size = 48.dp)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    prof.name,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 15.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    "MC ${prof.gameVersion} • ${prof.loader.uppercase()} • ${prof.modCount} Mods • ${prof.rendererBackend.uppercase()} (${prof.resolutionScale}%)",
-                                    color = Color(0xFF94A3B8),
-                                    fontSize = 11.sp
-                                )
-                            }
-                        }
-
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            IconButton(onClick = { vm.moveInstallationOrder(prof.id, true) }) {
-                                Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Move Up", tint = Color.Gray)
-                            }
-                            IconButton(onClick = { vm.moveInstallationOrder(prof.id, false) }) {
-                                Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Move Down", tint = Color.Gray)
-                            }
-                            IconButton(onClick = { vm.duplicateInstallation(prof.id) }) {
-                                Icon(Icons.Default.ContentCopy, contentDescription = "Duplicate", tint = Color.LightGray)
-                            }
-                            Button(
-                                enabled = !state.isBusyTask,
-                                onClick = { vm.launchInstallation(prof.id) }
-                            ) {
-                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Play", fontWeight = FontWeight.ExtraBold)
-                            }
-                        }
-                    }
+                    MobileInstallationCard(
+                        prof = prof,
+                        isBusy = state.isBusyTask,
+                        onOpenDetail = { vm.openInstallation(prof.id) },
+                        onPlay = { vm.launchInstallation(prof.id) },
+                        onMoveUp = { vm.moveInstallationOrder(prof.id, true) },
+                        onMoveDown = { vm.moveInstallationOrder(prof.id, false) },
+                        onDuplicate = { vm.duplicateInstallation(prof.id) },
+                        onHostLan = { vm.hostProfileOnLan(prof.id) },
+                        onDelete = { vm.deleteInstallation(prof.id) }
+                    )
                 }
             }
         }
     }
 }
 
+@Composable
+private fun MobileInstallationCard(
+    prof: GameProfile,
+    isBusy: Boolean,
+    onOpenDetail: () -> Unit,
+    onPlay: () -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    onDuplicate: () -> Unit,
+    onHostLan: () -> Unit,
+    onDelete: () -> Unit
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(GoCardBg)
+            .border(1.dp, GoCardBorder, RoundedCornerShape(18.dp))
+            .clickable { onOpenDetail() }
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Top Row: Avatar + Title/Wrapped Pills + Overflow `⋮` Menu
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            ProfileAvatarIcon(prof.icon, size = 54.dp)
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = prof.name,
+                    color = Color.White,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 16.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    MetaPill("MC ${prof.gameVersion}", Color(0xFF17253B), Color(0xFF93C5FD))
+                    MetaPill(prof.loader.uppercase(), Color(0x2610B981), Color(0xFF6EE7B7))
+                    MetaPill("${prof.modCount} Mods")
+                    MetaPill("${prof.rendererBackend.uppercase()} ${prof.resolutionScale}%")
+                }
+            }
+
+            Box {
+                IconButton(
+                    onClick = { menuExpanded = true },
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(Icons.Default.MoreVert, contentDescription = "More Options", tint = Color(0xFF94A3B8))
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Move Up") },
+                        leadingIcon = { Icon(Icons.Default.KeyboardArrowUp, contentDescription = null) },
+                        onClick = { menuExpanded = false; onMoveUp() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Move Down") },
+                        leadingIcon = { Icon(Icons.Default.KeyboardArrowDown, contentDescription = null) },
+                        onClick = { menuExpanded = false; onMoveDown() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Duplicate Installation") },
+                        leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
+                        onClick = { menuExpanded = false; onDuplicate() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Share on Wi-Fi (GoSync)") },
+                        leadingIcon = { Icon(Icons.Default.WifiTethering, contentDescription = null) },
+                        onClick = { menuExpanded = false; onHostLan() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Delete Installation", color = GoRose) },
+                        leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = GoRose) },
+                        onClick = { menuExpanded = false; onDelete() }
+                    )
+                }
+            }
+        }
+
+        // Bottom Row: Two Big Thumb-Friendly Buttons (`Mods & Settings` | `▶ Play`)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            OutlinedButton(
+                onClick = onOpenDetail,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.weight(0.45f).height(44.dp)
+            ) {
+                Icon(Icons.Default.Extension, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Manage", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            }
+
+            Button(
+                enabled = !isBusy,
+                onClick = onPlay,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.weight(0.55f).height(44.dp)
+            ) {
+                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Play", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+            }
+        }
+    }
+}
+
 // ============================================================================
-// 2. INSTALLATION DETAIL WORKSPACE (Mods, +Add Content, Worlds, Renderer & JVM)
+// 2. INSTALLATION DETAIL SCREEN (Clean Mobile Sub-Page + Scrollable Tabs)
 // ============================================================================
 @Composable
 fun InstallationDetailWorkspaceScreen(state: LauncherUiState, vm: LauncherViewModel) {
@@ -193,158 +289,225 @@ fun InstallationDetailWorkspaceScreen(state: LauncherUiState, vm: LauncherViewMo
         vm.closeInstallation()
         return
     }
+    var detailMenuOpen by remember { mutableStateOf(false) }
 
-    Column(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        // Top Hero Bar
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Compact Mobile Detail Header + Big Play Button
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(GoCardBg)
-                .border(1.dp, GoCardBorder, RoundedCornerShape(14.dp))
-                .padding(12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .background(GoSidebarBg)
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.weight(1f)
+            IconButton(onClick = { vm.closeInstallation() }) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
+            }
+            ProfileAvatarIcon(profile.icon, size = 40.dp)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    profile.name,
+                    color = Color.White,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 15.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    "MC ${profile.gameVersion} • ${profile.loader.uppercase()} • ${profile.memoryMb} MB",
+                    color = Color(0xFF94A3B8),
+                    fontSize = 11.sp,
+                    maxLines = 1
+                )
+            }
+
+            Button(
+                enabled = !state.isBusyTask,
+                onClick = { vm.launchInstallation(profile.id) },
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
             ) {
-                IconButton(onClick = { vm.closeInstallation() }) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
-                }
-                ProfileAvatarIcon(profile.icon, size = 44.dp)
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        profile.name,
-                        color = Color.White,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 15.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        "MC ${profile.gameVersion} • ${profile.loader.uppercase()} • ${profile.memoryMb} MB RAM • GoSync rev #${profile.syncRevision}",
-                        color = Color(0xFF94A3B8),
-                        fontSize = 11.sp
-                    )
-                }
+                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Play", fontWeight = FontWeight.ExtraBold)
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (profile.loader != "vanilla") {
-                    OutlinedButton(
-                        enabled = !state.isBusyTask,
-                        onClick = { vm.runOneTapMobileFpsOptimizer(profile.id) }
-                    ) {
-                        Icon(Icons.Default.Bolt, contentDescription = null, tint = GoAmber, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("1-Tap FPS Boost", fontSize = 11.sp, color = Color(0xFFFDE68A))
-                    }
+            Box {
+                IconButton(onClick = { detailMenuOpen = true }) {
+                    Icon(Icons.Default.MoreVert, contentDescription = "Actions", tint = Color.LightGray)
                 }
-                OutlinedButton(onClick = { vm.hostProfileOnLan(profile.id) }) {
-                    Icon(Icons.Default.WifiTethering, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("LAN Sync", fontSize = 11.sp)
-                }
-                Button(
-                    enabled = !state.isBusyTask,
-                    onClick = { vm.launchInstallation(profile.id) }
+                DropdownMenu(
+                    expanded = detailMenuOpen,
+                    onDismissRequest = { detailMenuOpen = false }
                 ) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Play", fontWeight = FontWeight.ExtraBold)
+                    if (profile.loader != "vanilla") {
+                        DropdownMenuItem(
+                            text = { Text("⚡ 1-Tap Mobile FPS Boost") },
+                            onClick = {
+                                detailMenuOpen = false
+                                vm.runOneTapMobileFpsOptimizer(profile.id)
+                            }
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text("Share on Wi-Fi (GoSync)") },
+                        onClick = {
+                            detailMenuOpen = false
+                            vm.hostProfileOnLan(profile.id)
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Duplicate Installation") },
+                        onClick = {
+                            detailMenuOpen = false
+                            vm.duplicateInstallation(profile.id)
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Delete Installation", color = GoRose) },
+                        onClick = {
+                            detailMenuOpen = false
+                            vm.deleteInstallation(profile.id)
+                        }
+                    )
                 }
             }
         }
 
-        if (state.activeProgress != null) {
-            LiveDownloadBanner(state.activeProgress)
-        }
-
-        // Sub-Tab Selector
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(InstallationTab.entries) { tab ->
-                FilterChip(
-                    selected = state.installationTab == tab,
+        // Scrollable Material3 Tab Bar (Swipeable & Never Crushed!)
+        val tabIndex = InstallationTab.entries.indexOf(state.installationTab).coerceAtLeast(0)
+        ScrollableTabRow(
+            selectedTabIndex = tabIndex,
+            containerColor = GoSidebarBg,
+            contentColor = GoEmerald,
+            edgePadding = 12.dp
+        ) {
+            InstallationTab.entries.forEach { tab ->
+                val selected = state.installationTab == tab
+                Tab(
+                    selected = selected,
                     onClick = { vm.setInstallationTab(tab) },
-                    label = { Text(tab.title, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                    text = {
+                        Text(
+                            text = tab.title,
+                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                            fontSize = 13.sp,
+                            color = if (selected) GoEmerald else Color(0xFF94A3B8)
+                        )
+                    }
                 )
             }
         }
 
-        // Sub-Tab Body
-        when (state.installationTab) {
-            InstallationTab.MODS -> InstalledContentListTab(
-                items = state.installedItems.filter { it.contentType == "mod" },
-                emptyHint = "No mods installed yet. Tap '+ Add Content' or '1-Tap FPS Boost' above!",
-                onAddClick = { vm.setInstallationTab(InstallationTab.ADD_CONTENT, "mod") },
-                onToggle = vm::toggleContent,
-                onDelete = vm::deleteContent
-            )
+        Column(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (state.activeProgress != null) {
+                LiveDownloadBanner(state.activeProgress)
+            }
 
-            InstallationTab.RESOURCE_PACKS -> InstalledContentListTab(
-                items = state.installedItems.filter { it.contentType == "resourcepack" },
-                emptyHint = "No resource packs installed yet.",
-                onAddClick = { vm.setInstallationTab(InstallationTab.ADD_CONTENT, "resourcepack") },
-                onToggle = vm::toggleContent,
-                onDelete = vm::deleteContent
-            )
-
-            InstallationTab.SHADERS -> InstalledContentListTab(
-                items = state.installedItems.filter { it.contentType == "shader" },
-                emptyHint = "No shader packs installed yet (Tip: Use MobileGlues renderer + Iris for shaders on mobile!).",
-                onAddClick = { vm.setInstallationTab(InstallationTab.ADD_CONTENT, "shader") },
-                onToggle = vm::toggleContent,
-                onDelete = vm::deleteContent
-            )
-
-            InstallationTab.ADD_CONTENT -> AddContentHubTab(state = state, vm = vm)
-
-            InstallationTab.WORLDS -> WorldsAndServersTab(
-                profileId = profile.id,
-                worlds = state.worlds,
-                servers = state.servers,
-                vm = vm
-            )
-
-            InstallationTab.SCREENSHOTS -> {
-                if (state.screenshots.isEmpty()) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("No screenshots captured in this installation yet.", color = Color.Gray)
+            // 1-Tap FPS Optimizer Quick Strip inside Mods tab for Modded Loaders
+            if (state.installationTab == InstallationTab.MODS && profile.loader != "vanilla") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0x1AF59E0B))
+                        .border(1.dp, Color(0x4DF59E0B), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("⚡ Mobile FPS Optimizer", color = Color(0xFFFDE68A), fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                        Text("Auto-install Sodium, Lithium, FerriteCore & EntityCulling", color = Color(0xFFCBD5E1), fontSize = 11.sp)
                     }
-                } else {
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(state.screenshots) { shot ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(GoCardBg)
-                                    .padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                ProfileAvatarIcon(shot.dataUrl, size = 56.dp)
-                                Column {
-                                    Text(shot.fileName, color = Color.White, fontWeight = FontWeight.Bold)
-                                    Text("${shot.sizeKb} KB • ${shot.modifiedAt}", color = Color.Gray, fontSize = 11.sp)
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        enabled = !state.isBusyTask,
+                        onClick = { vm.runOneTapMobileFpsOptimizer(profile.id) },
+                        colors = ButtonDefaults.buttonColors(containerColor = GoAmber, contentColor = Color(0xFF1A1100)),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Boost", fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                    }
+                }
+            }
+
+            when (state.installationTab) {
+                InstallationTab.MODS -> InstalledContentListTab(
+                    items = state.installedItems.filter { it.contentType == "mod" },
+                    emptyHint = "No mods installed yet.",
+                    addButtonLabel = "+ Add Mods",
+                    onAddClick = { vm.setInstallationTab(InstallationTab.ADD_CONTENT, "mod") },
+                    onToggle = vm::toggleContent,
+                    onDelete = vm::deleteContent
+                )
+
+                InstallationTab.RESOURCE_PACKS -> InstalledContentListTab(
+                    items = state.installedItems.filter { it.contentType == "resourcepack" },
+                    emptyHint = "No resource packs installed yet.",
+                    addButtonLabel = "+ Add Resource Packs",
+                    onAddClick = { vm.setInstallationTab(InstallationTab.ADD_CONTENT, "resourcepack") },
+                    onToggle = vm::toggleContent,
+                    onDelete = vm::deleteContent
+                )
+
+                InstallationTab.SHADERS -> InstalledContentListTab(
+                    items = state.installedItems.filter { it.contentType == "shader" },
+                    emptyHint = "No shaders installed yet (use MobileGlues + Iris for shaders).",
+                    addButtonLabel = "+ Add Shaders",
+                    onAddClick = { vm.setInstallationTab(InstallationTab.ADD_CONTENT, "shader") },
+                    onToggle = vm::toggleContent,
+                    onDelete = vm::deleteContent
+                )
+
+                InstallationTab.ADD_CONTENT -> AddContentHubTab(state = state, vm = vm)
+
+                InstallationTab.WORLDS -> WorldsAndServersTab(
+                    profileId = profile.id,
+                    worlds = state.worlds,
+                    servers = state.servers,
+                    vm = vm
+                )
+
+                InstallationTab.SCREENSHOTS -> {
+                    if (state.screenshots.isEmpty()) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("No screenshots captured yet.", color = Color.Gray)
+                        }
+                    } else {
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(state.screenshots) { shot ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(GoCardBg)
+                                        .border(1.dp, GoCardBorder, RoundedCornerShape(14.dp))
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    ProfileAvatarIcon(shot.dataUrl, size = 56.dp)
+                                    Column {
+                                        Text(shot.fileName, color = Color.White, fontWeight = FontWeight.Bold)
+                                        Text("${shot.sizeKb} KB • ${shot.modifiedAt}", color = Color.Gray, fontSize = 11.sp)
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            InstallationTab.RENDERER_JVM -> RendererAndJvmSettingsTab(
-                profile = profile,
-                state = state,
-                vm = vm
-            )
+                InstallationTab.RENDERER_JVM -> RendererAndJvmSettingsTab(
+                    profile = profile,
+                    state = state,
+                    vm = vm
+                )
+            }
         }
     }
 }
@@ -353,6 +516,7 @@ fun InstallationDetailWorkspaceScreen(state: LauncherUiState, vm: LauncherViewMo
 private fun InstalledContentListTab(
     items: List<InstalledContent>,
     emptyHint: String,
+    addButtonLabel: String,
     onAddClick: () -> Unit,
     onToggle: (String, Boolean) -> Unit,
     onDelete: (String) -> Unit
@@ -365,58 +529,66 @@ private fun InstalledContentListTab(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = filter,
                 onValueChange = { filter = it },
-                placeholder = { Text("Filter installed files (${items.size})...") },
+                placeholder = { Text("Filter (${items.size})...", fontSize = 13.sp) },
                 singleLine = true,
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.weight(1f)
             )
-            Button(onClick = onAddClick) {
-                Text("+ Add More", fontWeight = FontWeight.Bold)
+            Button(
+                onClick = onAddClick,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.height(52.dp)
+            ) {
+                Text(addButtonLabel, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
             }
         }
 
         if (visible.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(emptyHint, color = Color(0xFF94A3B8), fontSize = 13.sp)
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(emptyHint, color = Color(0xFF94A3B8), fontSize = 14.sp)
+                    Button(onClick = onAddClick, shape = RoundedCornerShape(12.dp)) {
+                        Text(addButtonLabel, fontWeight = FontWeight.Bold)
+                    }
+                }
             }
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(bottom = 24.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
                 items(visible, key = { it.id }) { item ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .background(GoCardBg)
-                            .border(1.dp, GoCardBorder, RoundedCornerShape(12.dp))
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                            .border(1.dp, GoCardBorder, RoundedCornerShape(14.dp))
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Checkbox(
-                                checked = item.enabled,
-                                onCheckedChange = { onToggle(item.id, it) }
+                        ProfileAvatarIcon(item.iconUrl ?: "builtin:modpack", size = 44.dp)
+
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                item.name,
+                                color = if (item.enabled) Color.White else Color.Gray,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            ProfileAvatarIcon(item.iconUrl ?: "builtin:modpack", size = 38.dp)
-                            Column(modifier = Modifier.weight(1f)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                SourceBadge(item.source)
                                 Text(
-                                    item.name,
-                                    color = if (item.enabled) Color.White else Color.Gray,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    "${item.versionName} • ${item.modifiedAt ?: item.fileName}",
+                                    item.versionName,
                                     color = Color(0xFF94A3B8),
                                     fontSize = 11.sp,
                                     maxLines = 1,
@@ -425,11 +597,13 @@ private fun InstalledContentListTab(
                             }
                         }
 
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SourceBadge(item.source)
-                            IconButton(onClick = { onDelete(item.id) }) {
-                                Icon(Icons.Default.Delete, contentDescription = "Delete", tint = GoRose)
-                            }
+                        Switch(
+                            checked = item.enabled,
+                            onCheckedChange = { onToggle(item.id, it) }
+                        )
+
+                        IconButton(onClick = { onDelete(item.id) }) {
+                            Icon(Icons.Default.DeleteOutline, contentDescription = "Delete", tint = GoRose)
                         }
                     }
                 }
@@ -440,40 +614,52 @@ private fun InstalledContentListTab(
 
 @Composable
 private fun AddContentHubTab(state: LauncherUiState, vm: LauncherViewModel) {
-    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = state.addQuery,
-                onValueChange = { vm.updateAddSearchFilter(query = it) },
-                placeholder = { Text("Search Modrinth + CurseForge + GitHub (or owner/repo)...") },
-                singleLine = true,
-                modifier = Modifier.weight(1f)
-            )
-            Button(onClick = { vm.searchHubForInstallation() }) {
-                Text("Search", fontWeight = FontWeight.Bold)
-            }
-        }
+    val focusManager = LocalFocusManager.current
 
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("mod" to "Mods", "resourcepack" to "Resource Packs", "shader" to "Shaders").forEach { (id, label) ->
+    Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        OutlinedTextField(
+            value = state.addQuery,
+            onValueChange = { vm.updateAddSearchFilter(query = it) },
+            placeholder = { Text("Search Modrinth, CurseForge, or GitHub...", fontSize = 13.sp) },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+            trailingIcon = {
+                IconButton(onClick = {
+                    focusManager.clearFocus()
+                    vm.searchHubForInstallation()
+                }) {
+                    Icon(Icons.Default.ArrowForward, contentDescription = "Search", tint = GoEmerald)
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = {
+                focusManager.clearFocus()
+                vm.searchHubForInstallation()
+            }),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        // Scrollable Filter Row (NEVER squashes on Portrait phones!)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(listOf("mod" to "Mods", "resourcepack" to "Resource Packs", "shader" to "Shaders")) { (id, label) ->
                 FilterChip(
                     selected = state.addContentType == id,
                     onClick = {
                         vm.updateAddSearchFilter(contentType = id)
                         vm.searchHubForInstallation()
                     },
-                    label = { Text(label, fontSize = 11.sp) }
+                    label = { Text(label, fontSize = 12.sp) }
                 )
             }
-            Spacer(Modifier.width(8.dp))
-            listOf("all" to "All Sources", "modrinth" to "Modrinth", "curseforge" to "CurseForge").forEach { (id, label) ->
+            items(listOf("all" to "All Sources", "modrinth" to "Modrinth", "curseforge" to "CurseForge")) { (id, label) ->
                 FilterChip(
                     selected = state.addSourceFilter == id,
                     onClick = {
                         vm.updateAddSearchFilter(source = id)
                         vm.searchHubForInstallation()
                     },
-                    label = { Text(label, fontSize = 11.sp) }
+                    label = { Text(label, fontSize = 12.sp) }
                 )
             }
         }
@@ -483,55 +669,71 @@ private fun AddContentHubTab(state: LauncherUiState, vm: LauncherViewModel) {
                 CircularProgressIndicator(color = GoEmerald)
             }
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(bottom = 24.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
                 items(state.addResults, key = { it.unifiedId }) { item ->
                     val busy = state.installingIds.contains(item.unifiedId)
-                    Row(
+                    val alreadyInstalled = state.installedItems.any { inst ->
+                        item.sources.any { s -> s.projectId == inst.sourceProjectId }
+                    }
+
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(16.dp))
                             .background(GoCardBg)
-                            .border(1.dp, GoCardBorder, RoundedCornerShape(12.dp))
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                            .border(1.dp, GoCardBorder, RoundedCornerShape(16.dp))
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
+                            verticalAlignment = Alignment.Top
                         ) {
-                            ProfileAvatarIcon(item.iconUrl ?: "builtin:modpack", size = 44.dp)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ProfileAvatarIcon(item.iconUrl ?: "builtin:modpack", size = 48.dp)
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    item.title,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 15.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Text(
-                                        item.title,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 14.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
                                     item.sources.forEach { SourceBadge(it.source) }
+                                    MetaPill("by ${item.author}")
                                 }
                                 Text(
                                     item.description,
                                     color = Color(0xFF94A3B8),
-                                    fontSize = 11.sp,
+                                    fontSize = 12.sp,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
-                        Spacer(Modifier.width(8.dp))
+
                         Button(
-                            enabled = !busy,
-                            onClick = { vm.installHubItemToOpenProfile(item) }
+                            enabled = !busy && !alreadyInstalled,
+                            onClick = { vm.installHubItemToOpenProfile(item) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().height(42.dp)
                         ) {
-                            Text(if (busy) "Installing..." else "Install", fontWeight = FontWeight.Bold)
+                            Text(
+                                when {
+                                    alreadyInstalled -> "Installed ✓"
+                                    busy -> "Installing..."
+                                    else -> "Install"
+                                },
+                                fontWeight = FontWeight.ExtraBold
+                            )
                         }
                     }
                 }
@@ -550,33 +752,49 @@ private fun WorldsAndServersTab(
     var srvName by remember { mutableStateOf("") }
     var srvAddr by remember { mutableStateOf("") }
 
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
+    LazyColumn(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(bottom = 24.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
         item {
-            Text("Saved Multiplayer Servers (1-Tap Quick Join)", color = Color.White, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(GoCardBg)
+                    .border(1.dp, GoCardBorder, RoundedCornerShape(14.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Add Multiplayer Server", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 OutlinedTextField(
                     value = srvName,
                     onValueChange = { srvName = it },
-                    placeholder = { Text("Server Name") },
+                    placeholder = { Text("Server Name (Optional)") },
                     singleLine = true,
-                    modifier = Modifier.weight(0.4f)
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = srvAddr,
                     onValueChange = { srvAddr = it },
-                    placeholder = { Text("play.example.net") },
+                    placeholder = { Text("Server Address (e.g. mc.hypixel.net)") },
                     singleLine = true,
-                    modifier = Modifier.weight(0.6f)
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
                 )
-                Button(onClick = {
-                    if (srvAddr.isNotBlank()) {
+                Button(
+                    enabled = srvAddr.isNotBlank(),
+                    onClick = {
                         vm.addServerToOpenProfile(srvName, srvAddr)
                         srvName = ""
                         srvAddr = ""
-                    }
-                }) {
-                    Text("+ Add")
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().height(44.dp)
+                ) {
+                    Text("+ Save Server", fontWeight = FontWeight.ExtraBold)
                 }
             }
         }
@@ -585,50 +803,58 @@ private fun WorldsAndServersTab(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(GoCardBg)
-                    .padding(12.dp),
+                    .border(1.dp, GoCardBorder, RoundedCornerShape(14.dp))
+                    .padding(14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text(srv.name, color = Color.White, fontWeight = FontWeight.Bold)
-                    Text(srv.address, color = Color.Gray, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                Column(Modifier.weight(1f)) {
+                    Text(srv.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text(srv.address, color = Color.Gray, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                 }
-                Button(onClick = {
-                    vm.launchInstallation(profileId, QuickPlayTarget("server", srv.address))
-                }) {
-                    Text("Quick Join")
+                Button(
+                    onClick = { vm.launchInstallation(profileId, QuickPlayTarget("server", srv.address)) },
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("Join", fontWeight = FontWeight.ExtraBold)
                 }
             }
         }
 
-        item {
-            Spacer(Modifier.height(6.dp))
-            Text("Singleplayer Worlds (${worlds.size})", color = Color.White, fontWeight = FontWeight.Bold)
-        }
-
-        items(worlds) { w ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(GoCardBg)
-                    .padding(12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    ProfileAvatarIcon(w.iconDataUrl ?: "🌍", size = 40.dp)
-                    Column {
-                        Text(w.displayName, color = Color.White, fontWeight = FontWeight.Bold)
-                        Text("${w.folderName} • ${w.modifiedAt}", color = Color.Gray, fontSize = 11.sp)
+        if (worlds.isNotEmpty()) {
+            item {
+                Text("Singleplayer Worlds (${worlds.size})", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            }
+            items(worlds) { w ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(GoCardBg)
+                        .border(1.dp, GoCardBorder, RoundedCornerShape(14.dp))
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        ProfileAvatarIcon(w.iconDataUrl ?: "🌍", size = 44.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text(w.displayName, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1)
+                            Text(w.modifiedAt, color = Color.Gray, fontSize = 11.sp)
+                        }
                     }
-                }
-                Button(onClick = {
-                    vm.launchInstallation(profileId, QuickPlayTarget("world", w.folderName))
-                }) {
-                    Text("Play World")
+                    Button(
+                        onClick = { vm.launchInstallation(profileId, QuickPlayTarget("world", w.folderName)) },
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text("Play", fontWeight = FontWeight.ExtraBold)
+                    }
                 }
             }
         }
@@ -650,32 +876,36 @@ private fun RendererAndJvmSettingsTab(
 
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         state.gpuRecommendation?.let { rec ->
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(Color(0xFF0E1B24))
-                    .border(1.dp, Color(0x5506B6D4), RoundedCornerShape(12.dp))
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                    .border(1.dp, Color(0x5506B6D4), RoundedCornerShape(14.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    "Smart SoC Auto-Tuner (${rec.gpuVendor})",
+                    "Smart SoC GPU Auto-Tuner (${rec.gpuVendor})",
                     color = GoCyan,
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = 13.sp
+                    fontSize = 14.sp
                 )
-                Text(rec.reason, color = Color(0xFFCBD5E1), fontSize = 11.sp)
-                TextButton(onClick = {
-                    renderer = rec.recommendedRenderer
-                    resScale = rec.recommendedResolutionScale
-                    gcMode = rec.recommendedGcMode
-                    memoryMb = rec.recommendedMemoryMb
-                }) {
-                    Text("Apply Optimal GPU Profile (${rec.recommendedRenderer.uppercase()} • ${rec.recommendedResolutionScale}%)", color = GoEmerald)
+                Text(rec.reason, color = Color(0xFFCBD5E1), fontSize = 12.sp)
+                Button(
+                    onClick = {
+                        renderer = rec.recommendedRenderer
+                        resScale = rec.recommendedResolutionScale
+                        gcMode = rec.recommendedGcMode
+                        memoryMb = rec.recommendedMemoryMb
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Apply Recommended (${rec.recommendedRenderer.uppercase()} • ${rec.recommendedResolutionScale}%)", fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -685,73 +915,90 @@ private fun RendererAndJvmSettingsTab(
             onValueChange = { name = it },
             label = { Text("Installation Name") },
             singleLine = true,
+            shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth()
         )
 
-        Text("Mobile Graphics Renderer Backend", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Graphics Renderer", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        RENDERER_CHOICES.forEach { (id, title, desc) ->
+            val selected = renderer == id
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (selected) Color(0x1F10B981) else GoCardBg)
+                    .border(1.dp, if (selected) GoEmerald else GoCardBorder, RoundedCornerShape(12.dp))
+                    .clickable { renderer = id }
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                RadioButton(selected = selected, onClick = { renderer = id })
+                Column(Modifier.weight(1f)) {
+                    Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text(desc, color = Color(0xFF94A3B8), fontSize = 11.sp)
+                }
+            }
+        }
+
+        Text("ARM64 Garbage Collector", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(
                 listOf(
                     "auto" to "Smart Auto",
-                    "mobileglues" to "MobileGlues (GLES 3.2 + MDI)",
-                    "turnip_zink" to "Turnip + Zink (Adreno Vulkan)",
-                    "ltw" to "LTW (Mali Zero-Copy)",
-                    "holy_gl4es" to "HolyGL4ES (Legacy Fast-Path)"
+                    "zgc_gen" to "Generational ZGC (<1ms)",
+                    "g1gc_mobile" to "Mobile G1GC"
                 )
             ) { (id, label) ->
                 FilterChip(
-                    selected = renderer == id,
-                    onClick = { renderer = id },
-                    label = { Text(label, fontSize = 11.sp) }
-                )
-            }
-        }
-
-        Text("ARM64 JVM Garbage Collector", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(
-                "auto" to "Auto (ZGC >= 4GB / Java 21+)",
-                "zgc_gen" to "Generational ZGC (<1ms Pause)",
-                "g1gc_mobile" to "Mobile Low-Pause G1GC"
-            ).forEach { (id, label) ->
-                FilterChip(
                     selected = gcMode == id,
                     onClick = { gcMode = id },
-                    label = { Text(label, fontSize = 11.sp) }
+                    label = { Text(label, fontSize = 12.sp) }
                 )
             }
         }
 
-        Text("Memory Allocation: $memoryMb MB (of ${state.deviceRamMb} MB)", color = Color.LightGray, fontSize = 12.sp)
-        Slider(
-            value = memoryMb.toFloat(),
-            onValueChange = { memoryMb = (it.toInt() / 256) * 256 },
-            valueRange = 1536f..state.deviceRamMb.coerceAtLeast(4096).toFloat()
-        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(GoCardBg)
+                .border(1.dp, GoCardBorder, RoundedCornerShape(14.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("RAM Allocation", color = Color.White, fontWeight = FontWeight.Bold)
+                Text("$memoryMb MB / ${state.deviceRamMb} MB", color = GoEmerald, fontWeight = FontWeight.Bold)
+            }
+            Slider(
+                value = memoryMb.toFloat(),
+                onValueChange = { memoryMb = (it.toInt() / 256) * 256 },
+                valueRange = 1536f..state.deviceRamMb.coerceAtLeast(4096).toFloat()
+            )
 
-        Text("Hardware Dynamic Resolution Scale: $resScale%", color = Color.LightGray, fontSize = 12.sp)
-        Slider(
-            value = resScale.toFloat(),
-            onValueChange = { resScale = (it.toInt() / 5) * 5 },
-            valueRange = 50f..100f
-        )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Dynamic Resolution Scale", color = Color.White, fontWeight = FontWeight.Bold)
+                Text("$resScale%", color = GoCyan, fontWeight = FontWeight.Bold)
+            }
+            Slider(
+                value = resScale.toFloat(),
+                onValueChange = { resScale = (it.toInt() / 5) * 5 },
+                valueRange = 50f..100f
+            )
+        }
 
         OutlinedTextField(
             value = jvmArgs,
             onValueChange = { jvmArgs = it },
-            label = { Text("Custom JVM Flags (Optional)") },
+            label = { Text("Custom JVM Arguments (Optional)") },
             singleLine = true,
+            shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth()
         )
 
-        Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-            OutlinedButton(
-                onClick = { vm.deleteInstallation(profile.id) },
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = GoRose)
-            ) {
-                Text("Delete Installation")
-            }
-            Button(onClick = {
+        Button(
+            onClick = {
                 vm.updateInstallationSettings(
                     id = profile.id,
                     name = name,
@@ -763,55 +1010,68 @@ private fun RendererAndJvmSettingsTab(
                     gcMode = gcMode,
                     jvmArgs = jvmArgs.ifBlank { null }
                 )
-            }) {
-                Text("Save Performance Settings", fontWeight = FontWeight.ExtraBold)
-            }
+            },
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth().height(48.dp)
+        ) {
+            Text("Save Performance Settings", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
         }
+
+        Spacer(Modifier.height(24.dp))
     }
 }
 
 // ============================================================================
-// 3. BROWSE MODPACKS WORKSPACE (With Version Selection Modal!)
+// 3. BROWSE MODPACKS SCREEN (Mobile Cards + Full-Screen Version Sheet)
 // ============================================================================
 @Composable
 fun BrowseModpacksWorkspaceScreen(state: LauncherUiState, vm: LauncherViewModel) {
+    val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
     var versionTarget by remember { mutableStateOf<UnifiedSearchItem?>(null) }
     var versionList by remember { mutableStateOf<List<ModpackVersionEntry>>(emptyList()) }
     var versionLoading by remember { mutableStateOf(false) }
 
     Column(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text("Browse Modpacks", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
-
         if (state.activeProgress != null) {
             LiveDownloadBanner(state.activeProgress)
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = state.modpackQuery,
-                onValueChange = { vm.updateModpackFilter(query = it) },
-                placeholder = { Text("Search Modrinth & CurseForge modpacks (e.g. Fabulously Optimized, Cobblemon)...") },
-                singleLine = true,
-                modifier = Modifier.weight(1f)
-            )
-            Button(onClick = { vm.searchModpacks() }) {
-                Text("Search", fontWeight = FontWeight.Bold)
-            }
-        }
+        OutlinedTextField(
+            value = state.modpackQuery,
+            onValueChange = { vm.updateModpackFilter(query = it) },
+            placeholder = { Text("Search Modpacks (e.g. Fabulously Optimized, Cobblemon)...", fontSize = 13.sp) },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+            trailingIcon = {
+                IconButton(onClick = {
+                    focusManager.clearFocus()
+                    vm.searchModpacks()
+                }) {
+                    Icon(Icons.Default.ArrowForward, contentDescription = "Search", tint = GoEmerald)
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = {
+                focusManager.clearFocus()
+                vm.searchModpacks()
+            }),
+            modifier = Modifier.fillMaxWidth()
+        )
 
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("all", "fabric", "quilt", "neoforge", "forge").forEach { ld ->
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(listOf("all", "fabric", "quilt", "neoforge", "forge")) { ld ->
                 FilterChip(
                     selected = state.modpackLoaderFilter == ld,
                     onClick = {
                         vm.updateModpackFilter(loader = ld)
                         vm.searchModpacks()
                     },
-                    label = { Text(if (ld == "all") "All Loaders" else ld.uppercase(), fontSize = 11.sp) }
+                    label = { Text(if (ld == "all") "All Loaders" else ld.uppercase(), fontSize = 12.sp) }
                 )
             }
         }
@@ -821,47 +1081,55 @@ fun BrowseModpacksWorkspaceScreen(state: LauncherUiState, vm: LauncherViewModel)
                 CircularProgressIndicator(color = GoEmerald)
             }
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 310.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(bottom = 24.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
                 items(state.modpackResults, key = { it.unifiedId }) { item ->
                     val busy = state.installingIds.contains(item.unifiedId)
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(16.dp))
                             .background(GoCardBg)
-                            .border(1.dp, GoCardBorder, RoundedCornerShape(14.dp))
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                            .border(1.dp, GoCardBorder, RoundedCornerShape(16.dp))
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
+                            verticalAlignment = Alignment.Top
                         ) {
-                            ProfileAvatarIcon(item.iconUrl ?: "builtin:modpack", size = 50.dp)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        item.title,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 15.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                            ProfileAvatarIcon(item.iconUrl ?: "builtin:modpack", size = 54.dp)
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Text(
+                                    item.title,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 15.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
                                     item.sources.forEach { SourceBadge(it.source) }
+                                    MetaPill("by ${item.author}")
                                 }
                                 Text(
                                     item.description,
                                     color = Color(0xFF94A3B8),
-                                    fontSize = 11.sp,
+                                    fontSize = 12.sp,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
-                        Spacer(Modifier.width(8.dp))
+
                         Button(
                             enabled = !busy,
                             onClick = {
@@ -872,9 +1140,13 @@ fun BrowseModpacksWorkspaceScreen(state: LauncherUiState, vm: LauncherViewModel)
                                     versionList = vm.fetchModpackVersions(chosen.source, chosen.projectId)
                                     versionLoading = false
                                 }
-                            }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().height(44.dp)
                         ) {
-                            Text(if (busy) "Installing..." else "Select Version", fontWeight = FontWeight.Bold)
+                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (busy) "Installing Modpack..." else "Select Version & Install", fontWeight = FontWeight.ExtraBold)
                         }
                     }
                 }
@@ -896,7 +1168,7 @@ fun BrowseModpacksWorkspaceScreen(state: LauncherUiState, vm: LauncherViewModel)
 }
 
 // ============================================================================
-// 4. GOSYNC CROSS-PLATFORM SYNC WORKSPACE (PC <-> Mobile & PC <-> PC Ready!)
+// 4. GOSYNC SCREEN (Mobile-Friendly Stacked Layout)
 // ============================================================================
 @Composable
 fun GoSyncWorkspaceScreen(state: LauncherUiState, vm: LauncherViewModel) {
@@ -905,194 +1177,181 @@ fun GoSyncWorkspaceScreen(state: LauncherUiState, vm: LauncherViewModel) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(16.dp)
-            .verticalScroll(rememberScrollState()),
+            .verticalScroll(rememberScrollState())
+            .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text("GoSync — Cross-Device Installation Sync", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
-        Text(
-            "Synchronize installations between GoLauncher PC and GoLauncher Mobile over local Wi-Fi (~15 KB metadata delta — downloads mods at full 64-thread CDN speed while keeping mobile RAM & Renderer settings safe!).",
-            color = Color(0xFF94A3B8),
-            fontSize = 12.sp
-        )
-
         if (state.activeProgress != null) {
             LiveDownloadBanner(state.activeProgress)
         }
 
-        // Pull from PC or Peer Phone over Wi-Fi
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(16.dp))
                 .background(GoCardBg)
-                .border(1.dp, GoCardBorder, RoundedCornerShape(14.dp))
-                .padding(14.dp),
+                .border(1.dp, GoCardBorder, RoundedCornerShape(16.dp))
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text("Pull Installation from PC or Another Device (LAN Wi-Fi)", color = Color.White, fontWeight = FontWeight.Bold)
+            Text("Pull Installation Over Wi-Fi (PC ↔ Mobile)", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
             Text(
-                "This device's Wi-Fi IP: ${state.localLanIp}:${state.settings.gosyncLanPort}",
+                "Your Phone's Wi-Fi Address: ${state.localLanIp}:${state.settings.gosyncLanPort}",
                 color = GoEmerald,
                 fontSize = 12.sp,
                 fontFamily = FontFamily.Monospace
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = peerHost,
-                    onValueChange = { peerHost = it },
-                    placeholder = { Text("Enter PC / Peer IP (e.g. 192.168.1.45 or 192.168.1.45:25588)") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                Button(
-                    enabled = !state.isBusyTask && peerHost.isNotBlank(),
-                    onClick = { vm.pullProfileFromLanPeer(peerHost) }
-                ) {
-                    Text("Sync Now", fontWeight = FontWeight.ExtraBold)
-                }
-            }
-        }
-
-        // Share / Export Local Installations
-        Text("Share or Export Mobile Installations to PC", color = Color.White, fontWeight = FontWeight.Bold)
-        state.profiles.forEach { prof ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(GoCardBg)
-                    .border(1.dp, GoCardBorder, RoundedCornerShape(12.dp))
-                    .padding(12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            OutlinedTextField(
+                value = peerHost,
+                onValueChange = { peerHost = it },
+                placeholder = { Text("PC / Peer IP (e.g. 192.168.1.45)") },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Button(
+                enabled = !state.isBusyTask && peerHost.isNotBlank(),
+                onClick = { vm.pullProfileFromLanPeer(peerHost) },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().height(46.dp)
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    ProfileAvatarIcon(prof.icon, size = 40.dp)
-                    Column {
-                        Text(prof.name, color = Color.White, fontWeight = FontWeight.Bold)
-                        Text(
-                            "Sync UUID: ${prof.syncUuid.take(8)}... • Rev #${prof.syncRevision} • ${prof.modCount} Mods",
-                            color = Color.Gray,
-                            fontSize = 11.sp
-                        )
+                Icon(Icons.Default.Sync, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("Pull & Sync Installation", fontWeight = FontWeight.ExtraBold)
+            }
+        }
+
+        Text("Share Mobile Installations", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+        if (state.profiles.isEmpty()) {
+            Text("No local installations to share yet.", color = Color.Gray, fontSize = 13.sp)
+        } else {
+            state.profiles.forEach { prof ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(GoCardBg)
+                        .border(1.dp, GoCardBorder, RoundedCornerShape(16.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        ProfileAvatarIcon(prof.icon, size = 44.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text(prof.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text("MC ${prof.gameVersion} • ${prof.modCount} Mods • Rev #${prof.syncRevision}", color = Color.Gray, fontSize = 11.sp)
+                        }
                     }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { vm.exportGoSyncManifestFile(prof.id) }) {
-                        Text("Export .gosync.json", fontSize = 11.sp)
-                    }
-                    Button(onClick = { vm.hostProfileOnLan(prof.id) }) {
-                        Text("Host on Wi-Fi", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = { vm.exportGoSyncManifestFile(prof.id) },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f).height(42.dp)
+                        ) {
+                            Text("Export File", fontSize = 12.sp)
+                        }
+                        Button(
+                            onClick = { vm.hostProfileOnLan(prof.id) },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f).height(42.dp)
+                        ) {
+                            Text("Host on Wi-Fi", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
         }
+        Spacer(Modifier.height(24.dp))
     }
 }
 
 // ============================================================================
-// 5. CONSOLE & OPTIONS / RUNTIMES WORKSPACES
+// 5. OPTIONS, ACCOUNTS, RUNTIMES & CONSOLE SCREEN
 // ============================================================================
-@Composable
-fun ConsoleWorkspaceScreen(state: LauncherUiState) {
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Console & Smart Crash Analyzer", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .clip(RoundedCornerShape(14.dp))
-                .background(Color(0xFF06080D))
-                .border(1.dp, GoCardBorder, RoundedCornerShape(14.dp))
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            items(state.consoleLines) { line ->
-                Text(line, color = Color(0xFFCBD5E1), fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-            }
-        }
-    }
-}
-
 @Composable
 fun OptionsWorkspaceScreen(state: LauncherUiState, vm: LauncherViewModel) {
     var draft by remember(state.settings) { mutableStateOf(state.settings) }
     var offlineInput by remember { mutableStateOf("") }
+    var showLogsSection by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(16.dp)
-            .verticalScroll(rememberScrollState()),
+            .verticalScroll(rememberScrollState())
+            .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. About & 1-Click GitHub `.apk` Self-Updater
+        // 1. App Version & 1-Click APK Updater Card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(16.dp))
                 .background(GoCardBg)
-                .border(1.dp, Color(0x5510B981), RoundedCornerShape(14.dp))
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .border(1.dp, Color(0x5510B981), RoundedCornerShape(16.dp))
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                ProfileAvatarIcon("builtin:golauncher", size = 48.dp)
+                Column(Modifier.weight(1f)) {
+                    Text("GoLauncher Mobile v1.0.1", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                    Text("TonnamStudio/GoLauncher-Mobile", color = Color(0xFF94A3B8), fontSize = 12.sp)
+                }
+            }
+            Button(
+                enabled = !state.checkingUpdate,
+                onClick = { vm.checkMobileUpdate(silent = false) },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().height(44.dp)
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    ProfileAvatarIcon("builtin:golauncher", size = 46.dp)
-                    Column {
-                        Text("GoLauncher Mobile v${state.version}", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
-                        Text("GitHub Auto-Update: TonnamStudio/GoLauncher-Mobile", color = Color(0xFF94A3B8), fontSize = 11.sp)
-                    }
-                }
-                Button(
-                    enabled = !state.checkingUpdate,
-                    onClick = { vm.checkMobileUpdate(silent = false) }
-                ) {
-                    Text(if (state.checkingUpdate) "Checking..." else "Check for Updates", fontWeight = FontWeight.Bold)
-                }
+                Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (state.checkingUpdate) "Checking GitHub..." else "Check for App Updates", fontWeight = FontWeight.ExtraBold)
             }
         }
 
-        // 2. Player Accounts (1-Click Microsoft Popup + Offline)
+        // 2. Player Accounts Card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(16.dp))
                 .background(GoCardBg)
-                .border(1.dp, GoCardBorder, RoundedCornerShape(14.dp))
-                .padding(14.dp),
+                .border(1.dp, GoCardBorder, RoundedCornerShape(16.dp))
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Text("Player Accounts", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+
+            Button(
+                onClick = { vm.startMicrosoftSignIn() },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().height(46.dp)
             ) {
-                Text("Player Accounts", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-                Button(onClick = { vm.startMicrosoftSignIn() }) {
-                    Text("+ Sign in with Microsoft", fontWeight = FontWeight.ExtraBold)
-                }
+                Icon(Icons.Default.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Sign in with Microsoft (1-Tap)", fontWeight = FontWeight.ExtraBold)
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     value = offlineInput,
                     onValueChange = { offlineInput = it },
-                    placeholder = { Text("Offline username (3-16 chars)") },
+                    placeholder = { Text("Offline username...") },
                     singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.weight(1f)
                 )
-                OutlinedButton(onClick = {
-                    if (offlineInput.isNotBlank()) {
-                        vm.addOfflineAccount(offlineInput)
-                        offlineInput = ""
-                    }
-                }) {
-                    Text("Add Offline")
+                OutlinedButton(
+                    onClick = {
+                        if (offlineInput.isNotBlank()) {
+                            vm.addOfflineAccount(offlineInput)
+                            offlineInput = ""
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.height(52.dp)
+                ) {
+                    Text("Add")
                 }
             }
 
@@ -1100,52 +1359,50 @@ fun OptionsWorkspaceScreen(state: LauncherUiState, vm: LauncherViewModel) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .background(if (acc.isActive) Color(0x2210B981) else Color(0xFF0B0F18))
-                        .border(
-                            1.dp,
-                            if (acc.isActive) GoEmerald else GoCardBorder,
-                            RoundedCornerShape(10.dp)
-                        )
+                        .border(1.dp, if (acc.isActive) GoEmerald else GoCardBorder, RoundedCornerShape(12.dp))
                         .clickable { vm.switchAccount(acc.id) }
-                        .padding(10.dp),
+                        .padding(12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(Modifier.weight(1f)) {
                         Text(
-                            "${acc.username} (${acc.accountType.uppercase()})${if (acc.isActive) " • ACTIVE" else ""}",
+                            "${acc.username} • ${acc.accountType.uppercase()}",
                             color = Color.White,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp
+                            fontSize = 14.sp
                         )
-                        Text("UUID: ${acc.uuid}", color = Color.Gray, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                        if (acc.isActive) {
+                            Text("Active Player Account", color = GoEmerald, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                     if (state.accounts.size > 1) {
                         IconButton(onClick = { vm.removeAccount(acc.id) }) {
-                            Icon(Icons.Default.Delete, contentDescription = "Remove", tint = GoRose)
+                            Icon(Icons.Default.DeleteOutline, contentDescription = "Delete", tint = GoRose)
                         }
                     }
                 }
             }
         }
 
-        // 3. Engine Performance & Touch HUD Controls (Beating Zalith Launcher!)
+        // 3. Mobile Performance & Touch HUD Card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(16.dp))
                 .background(GoCardBg)
-                .border(1.dp, GoCardBorder, RoundedCornerShape(14.dp))
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .border(1.dp, GoCardBorder, RoundedCornerShape(16.dp))
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("Performance Engine & Touch HUD", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+            Text("Performance Engine & Touch HUD", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
 
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column(Modifier.weight(1f)) {
-                    Text("Terminate Launcher UI Process on Game Boot", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    Text("Frees 300–450 MB of UI RAM while Minecraft runs in its isolated ':game' process", color = Color.Gray, fontSize = 11.sp)
+                    Text("Free Launcher UI RAM on Boot", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text("Saves 300–450 MB RAM while Minecraft is running", color = Color(0xFF94A3B8), fontSize = 12.sp)
                 }
                 Switch(
                     checked = draft.killLauncherOnBoot,
@@ -1153,10 +1410,10 @@ fun OptionsWorkspaceScreen(state: LauncherUiState, vm: LauncherViewModel) {
                 )
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column(Modifier.weight(1f)) {
-                    Text("Pin Render & JVM Threads to ARM64 Performance/Prime Cores", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    Text("Prevents Android scheduler from migrating game threads onto slow LITTLE cores", color = Color.Gray, fontSize = 11.sp)
+                    Text("Pin ARM64 Performance Cores", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text("Locks game threads to high-clock Prime/Big CPU cores", color = Color(0xFF94A3B8), fontSize = 12.sp)
                 }
                 Switch(
                     checked = draft.pinPerformanceCores,
@@ -1164,20 +1421,25 @@ fun OptionsWorkspaceScreen(state: LauncherUiState, vm: LauncherViewModel) {
                 )
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                Text("Gyroscope Camera Aiming", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text("Gyroscope Camera Aiming", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text("Tilt phone slightly for fine camera aim in-game", color = Color(0xFF94A3B8), fontSize = 12.sp)
+                }
                 Switch(
                     checked = draft.gyroAimEnabled,
                     onCheckedChange = { draft = draft.copy(gyroAimEnabled = it) }
                 )
             }
 
-            Text("Touch HUD Scale (${draft.touchHudScale}%) & Opacity (${draft.touchHudOpacity}%)", color = Color.LightGray, fontSize = 12.sp)
+            Text("Touch Controls Size: ${draft.touchHudScale}%", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
             Slider(
                 value = draft.touchHudScale.toFloat(),
                 onValueChange = { draft = draft.copy(touchHudScale = it.toInt()) },
                 valueRange = 70f..150f
             )
+
+            Text("Touch Controls Opacity: ${draft.touchHudOpacity}%", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
             Slider(
                 value = draft.touchHudOpacity.toFloat(),
                 onValueChange = { draft = draft.copy(touchHudOpacity = it.toInt()) },
@@ -1187,38 +1449,44 @@ fun OptionsWorkspaceScreen(state: LauncherUiState, vm: LauncherViewModel) {
             OutlinedTextField(
                 value = draft.curseforgeApiKey,
                 onValueChange = { draft = draft.copy(curseforgeApiKey = it) },
-                label = { Text("CurseForge Core API Key (Optional — Modrinth & Microsoft work with zero keys)") },
+                label = { Text("CurseForge API Key (Optional)") },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            OutlinedTextField(
-                value = draft.gosyncDeviceName,
-                onValueChange = { draft = draft.copy(gosyncDeviceName = it) },
-                label = { Text("GoSync Device Name") },
-                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth()
             )
 
             Button(
                 onClick = { vm.saveSettings(draft) },
-                modifier = Modifier.align(Alignment.End)
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().height(46.dp)
             ) {
-                Text("Save All Options", fontWeight = FontWeight.ExtraBold)
+                Text("Save Options", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
             }
         }
 
-        // 4. ARM64 OpenJDK Runtime Statuses
+        // 4. Collapsible Runtime & Console Diagnostics Card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(16.dp))
                 .background(GoCardBg)
-                .border(1.dp, GoCardBorder, RoundedCornerShape(14.dp))
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .border(1.dp, GoCardBorder, RoundedCornerShape(16.dp))
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text("ARM64 OpenJDK Runtimes (Java 8 / 17 / 21 / 25)", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable { showLogsSection = !showLogsSection },
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("ARM64 Runtimes & Diagnostic Console", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                Icon(
+                    if (showLogsSection) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = null,
+                    tint = Color.LightGray
+                )
+            }
+
             state.runtimeStatuses.forEach { rt ->
                 Row(
                     modifier = Modifier
@@ -1233,14 +1501,30 @@ fun OptionsWorkspaceScreen(state: LauncherUiState, vm: LauncherViewModel) {
                         Text(rt.label, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         Text(rt.subtitle, color = Color.Gray, fontSize = 11.sp)
                     }
-                    Text(
-                        if (rt.installed) "Installed" else "Place in runtimes/arm64-v8a/jre-${rt.major}",
-                        color = if (rt.installed) GoEmerald else GoAmber,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
+                    MetaPill(
+                        if (rt.installed) "Ready" else "Not Installed",
+                        if (rt.installed) Color(0x2610B981) else Color(0x26F59E0B),
+                        if (rt.installed) GoEmerald else GoAmber
                     )
                 }
             }
+
+            if (showLogsSection) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF06080D))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    state.consoleLines.forEach { line ->
+                        Text(line, color = Color(0xFFCBD5E1), fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                    }
+                }
+            }
         }
+
+        Spacer(Modifier.height(24.dp))
     }
 }
