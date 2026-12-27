@@ -331,6 +331,7 @@ private fun IsolatedGameScreen(
                 add("-Djava.io.tmpdir=$cacheTmpDir")
                 add("-Dio.netty.native.workdir=$cacheTmpDir")
                 add("-Dorg.lwjgl.system.SharedLibraryExtractPath=$cacheTmpDir")
+                add("-Dorg.lwjgl.librarypath=$lwjglNativesDir")
                 add("-Djna.tmpdir=$cacheTmpDir")
                 add("-Djna.boot.library.path=$nativeLibDir")
                 add("-Dorg.lwjgl.freetype.libname=$lwjglNativesDir/libfreetype.so")

@@ -56,8 +56,14 @@ async fn check_repo_version_json(
     repo: &str,
     current: &str,
 ) -> Option<MobileUpdateInfo> {
-    let raw_url = format!("https://raw.githubusercontent.com/{repo}/main/version.json");
-    let resp = client.get(&raw_url).send().await.ok()?;
+    let ts = chrono::Utc::now().timestamp();
+    let raw_url = format!("https://raw.githubusercontent.com/{repo}/main/version.json?t={ts}");
+    let resp = client
+        .get(&raw_url)
+        .header("Cache-Control", "no-cache")
+        .send()
+        .await
+        .ok()?;
     if !resp.status().is_success() {
         return None;
     }

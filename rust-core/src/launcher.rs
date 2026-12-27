@@ -154,9 +154,31 @@ pub fn is_desktop_native_artifact(name: &str) -> bool {
         || low.contains("twitch-external-platform")
 }
 
-/// Returns true if a Maven coordinate is Mojang's desktop LWJGL3 module, which we replace with Android ARM64 LWJGL3 + GLFW EGL Bridge!
+/// Returns true if a Maven coordinate is a desktop LWJGL module that we replace with our Android-patched LWJGL3/3.4 JARs.
+/// Pure-Java auxiliary LWJGL modules (lwjgl-vma, lwjgl-vulkan, lwjgl-shaderc, lwjgl-spvc, etc. required by MC 26.2+) are KEPT!
 pub fn is_desktop_lwjgl_artifact(name: &str) -> bool {
-    name.trim().to_lowercase().starts_with("org.lwjgl:")
+    let low = name.trim().to_lowercase();
+    if !low.starts_with("org.lwjgl:") {
+        return false;
+    }
+    let artifact = low
+        .strip_prefix("org.lwjgl:")
+        .and_then(|rest| rest.split(':').next())
+        .unwrap_or_default();
+    matches!(
+        artifact,
+        "lwjgl"
+            | "lwjgl-glfw"
+            | "lwjgl-opengl"
+            | "lwjgl-stb"
+            | "lwjgl-openal"
+            | "lwjgl-tinyfd"
+            | "lwjgl-freetype"
+            | "lwjgl-nanovg"
+            | "lwjgl-spng"
+            | "lwjgl-sdl"
+            | "lwjgl-jemalloc"
+    )
 }
 
 pub async fn fetch_minecraft_versions(
