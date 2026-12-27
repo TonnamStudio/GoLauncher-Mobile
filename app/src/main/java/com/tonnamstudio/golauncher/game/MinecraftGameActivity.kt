@@ -357,6 +357,8 @@ private fun IsolatedGameScreen(
                 add("-Djna.tmpdir=$cacheTmpDir")
                 add("-Djna.boot.library.path=$nativeLibDir")
                 add("-Dorg.lwjgl.freetype.libname=$lwjglNativesDir/libfreetype.so")
+                add("-Dorg.lwjgl.spvc.libname=$nativeLibDir/libspirv-cross-c-shared.so")
+                add("-Dorg.lwjgl.shaderc.libname=$nativeLibDir/libshaderc.so")
                 add("-Dglfwstub.windowWidth=$scaledW")
                 add("-Dglfwstub.windowHeight=$scaledH")
                 add("-Dglfwstub.initEgl=false")

@@ -7,11 +7,11 @@
 **High-Performance Minecraft: Java Edition Launcher for Android (ARM64)**  
 *Built by Tonnam Studio*
 
-[![Version](https://img.shields.io/badge/version-1.0.12-10b981?style=for-the-badge)](https://github.com/TonnamStudio/GoLauncher-Mobile)
-[![Platform](https://img.shields.io/badge/platform-Android%20ARM64-0ea5e9?style=for-the-badge)](apk/GoLauncher-Mobile_1.0.12_arm64-v8a.apk)
+[![Version](https://img.shields.io/badge/version-1.0.13-10b981?style=for-the-badge)](https://github.com/TonnamStudio/GoLauncher-Mobile)
+[![Platform](https://img.shields.io/badge/platform-Android%20ARM64-0ea5e9?style=for-the-badge)](apk/GoLauncher-Mobile_1.0.13_arm64-v8a.apk)
 [![Engine](https://img.shields.io/badge/Core-Rust%20ARM64%20%2B%20NDK%20C%2B%2B17%20%2B%20Compose-f59e0b?style=for-the-badge)](https://github.com/TonnamStudio/GoLauncher-Mobile)
 
-[**⬇ Download GoLauncher Mobile 1.0.12 (.apk)**](https://github.com/TonnamStudio/GoLauncher-Mobile/raw/main/apk/GoLauncher-Mobile_1.0.12_arm64-v8a.apk) · [**GitHub Releases**](https://github.com/TonnamStudio/GoLauncher-Mobile/releases) · [**GoLauncher PC**](https://github.com/TonnamStudio/GoLauncher)
+[**⬇ Download GoLauncher Mobile 1.0.13 (.apk)**](https://github.com/TonnamStudio/GoLauncher-Mobile/raw/main/apk/GoLauncher-Mobile_1.0.13_arm64-v8a.apk) · [**GitHub Releases**](https://github.com/TonnamStudio/GoLauncher-Mobile/releases) · [**GoLauncher PC**](https://github.com/TonnamStudio/GoLauncher)
 
 </div>
 
@@ -50,7 +50,7 @@
 
 ## 📥 Installation
 
-1. Download [**`GoLauncher-Mobile_1.0.12_arm64-v8a.apk`**](https://github.com/TonnamStudio/GoLauncher-Mobile/raw/main/apk/GoLauncher-Mobile_1.0.12_arm64-v8a.apk) onto your Android device (`Android 8.0+`, `64-bit ARM`).
+1. Download [**`GoLauncher-Mobile_1.0.13_arm64-v8a.apk`**](https://github.com/TonnamStudio/GoLauncher-Mobile/raw/main/apk/GoLauncher-Mobile_1.0.13_arm64-v8a.apk) onto your Android device (`Android 8.0+`, `64-bit ARM`).
 2. Open the `.apk` to install **GoLauncher**.
 3. Future updates can be downloaded and installed directly inside GoLauncher via the **Update** button in the bottom-left sidebar.
 
