@@ -1,5 +1,6 @@
 pub mod api;
 pub mod auth;
+pub mod cloud_sync;
 pub mod content;
 pub mod db;
 pub mod downloader;
@@ -775,6 +776,71 @@ fn dispatch_inner(core: &CoreEngine, method: &str, args: &Value) -> anyhow::Resu
                 &settings.curseforge_api_key,
             ))?;
             Ok(ok_json(synced))
+        }
+
+        // Google Drive Cloud Sync (100% compatible with GoLauncher PC!)
+        "google_drive_get_status" => Ok(ok_json(cloud_sync::get_google_drive_status(&core.db))),
+
+        "google_drive_start_auth" => {
+            let db_arc = Arc::clone(&core.db);
+            let http = core.http.clone();
+            let rt_handle = core.rt.handle().clone();
+            let auth_url = core.rt.block_on(cloud_sync::start_google_drive_oauth_session(
+                &rt_handle, db_arc, http,
+            ))?;
+            Ok(ok_json(json!({ "authUrl": auth_url })))
+        }
+
+        "google_drive_sign_out" => Ok(ok_json(cloud_sync::sign_out_google_drive(&core.db)?)),
+
+        "google_drive_list" => {
+            let list = core.rt.block_on(cloud_sync::list_cloud_installations(
+                &core.db,
+                &core.http,
+            ))?;
+            Ok(ok_json(list))
+        }
+
+        "google_drive_upload" => {
+            let pid = str_arg(args, "profileId")
+                .ok_or_else(|| anyhow::anyhow!("Missing profileId"))?;
+            let include_worlds = args
+                .get("includeWorlds")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let entry = core.rt.block_on(cloud_sync::upload_installation_to_drive(
+                &core.progress,
+                &core.db,
+                &core.paths,
+                &core.http,
+                pid,
+                include_worlds,
+            ))?;
+            Ok(ok_json(entry))
+        }
+
+        "google_drive_download" => {
+            let fid = str_arg(args, "fileId")
+                .ok_or_else(|| anyhow::anyhow!("Missing fileId"))?;
+            let profile = core.rt.block_on(cloud_sync::download_installation_from_drive(
+                &core.progress,
+                &core.db,
+                &core.paths,
+                &core.http,
+                fid,
+            ))?;
+            Ok(ok_json(profile))
+        }
+
+        "google_drive_delete" => {
+            let fid = str_arg(args, "fileId")
+                .ok_or_else(|| anyhow::anyhow!("Missing fileId"))?;
+            core.rt.block_on(cloud_sync::delete_cloud_installation(
+                &core.db,
+                &core.http,
+                fid,
+            ))?;
+            Ok(ok_json(true))
         }
 
         // ARM64 OpenJDK Runtime Manager (Java 8 / 17 / 21 / 25)

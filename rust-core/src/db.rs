@@ -262,6 +262,26 @@ impl Database {
         Ok(())
     }
 
+    pub fn get_raw_setting(&self, key: &str) -> Option<String> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            params![key],
+            |r| r.get::<_, String>(0),
+        )
+        .ok()
+    }
+
+    pub fn set_raw_setting(&self, key: &str, value: &str) -> anyhow::Result<()> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
     pub fn list_profiles(&self) -> anyhow::Result<Vec<GameProfile>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(

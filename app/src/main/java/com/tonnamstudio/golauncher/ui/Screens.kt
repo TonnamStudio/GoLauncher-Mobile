@@ -1229,11 +1229,19 @@ fun BrowseModpacksWorkspaceScreen(state: LauncherUiState, vm: LauncherViewModel)
 }
 
 // ============================================================================
-// 4. GOSYNC SCREEN (Mobile-Friendly Stacked Layout)
+// 4. GOSYNC SCREEN (Google Drive Cloud Sync + Wi-Fi LAN Sync)
 // ============================================================================
 @Composable
 fun GoSyncWorkspaceScreen(state: LauncherUiState, vm: LauncherViewModel) {
     var peerHost by remember { mutableStateOf("") }
+    var includeWorlds by remember { mutableStateOf(false) }
+    var showLanSync by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        vm.loadGoogleDriveStatus()
+    }
+
+    val isConnected = state.googleDriveStatus.connected
 
     Column(
         modifier = Modifier
@@ -1246,47 +1254,168 @@ fun GoSyncWorkspaceScreen(state: LauncherUiState, vm: LauncherViewModel) {
             LiveDownloadBanner(state.activeProgress)
         }
 
+        if (!state.cloudError.isNullOrBlank()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0x33F43F5E))
+                    .border(1.dp, Color(0x88F43F5E), RoundedCornerShape(14.dp))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text("Google Drive Error", color = Color(0xFFFDA4AF), fontWeight = FontWeight.ExtraBold, fontSize = 12.sp)
+                Text(state.cloudError, color = Color(0xFFFFE4E6), fontSize = 11.sp)
+            }
+        }
+
+        // 1. Google Drive 1-Click Sign-In Card
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
                 .background(GoCardBg)
-                .border(1.dp, GoCardBorder, RoundedCornerShape(16.dp))
+                .border(1.dp, Color(0x5510B981), RoundedCornerShape(16.dp))
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text("Pull Installation Over Wi-Fi (PC ↔ Mobile)", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-            Text(
-                "Your Phone's Wi-Fi Address: ${state.localLanIp}:${state.settings.gosyncLanPort}",
-                color = GoEmerald,
-                fontSize = 12.sp,
-                fontFamily = FontFamily.Monospace
-            )
-            OutlinedTextField(
-                value = peerHost,
-                onValueChange = { peerHost = it },
-                placeholder = { Text("PC / Peer IP (e.g. 192.168.1.45)") },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
-            Button(
-                enabled = !state.isBusyTask && peerHost.isNotBlank(),
-                onClick = { vm.pullProfileFromLanPeer(peerHost) },
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth().height(46.dp)
-            ) {
-                Icon(Icons.Default.Sync, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text("Pull & Sync Installation", fontWeight = FontWeight.ExtraBold)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(Icons.Default.Cloud, contentDescription = null, tint = GoEmerald, modifier = Modifier.size(28.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (isConnected) (state.googleDriveStatus.name ?: "Google Drive Connected")
+                        else "Cloud Sync — Google Drive",
+                        color = Color.White,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 15.sp
+                    )
+                    Text(
+                        if (isConnected) "${state.googleDriveStatus.email ?: ""} • GoLauncher Sync"
+                        else "Sync installations, mods, configs & maps between PC and Mobile",
+                        color = Color(0xFF94A3B8),
+                        fontSize = 11.sp
+                    )
+                }
+            }
+
+            if (isConnected) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        enabled = !state.cloudLoading,
+                        onClick = { vm.refreshCloudInstallations(silent = false) },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f).height(44.dp)
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (state.cloudLoading) "Refreshing..." else "Refresh Drive", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                    OutlinedButton(
+                        onClick = { vm.signOutGoogleDrive() },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.height(44.dp)
+                    ) {
+                        Text("Sign Out", color = Color(0xFFFDA4AF), fontSize = 12.sp)
+                    }
+                }
+            } else {
+                Button(
+                    enabled = !state.cloudSigningIn,
+                    onClick = { vm.signInGoogleDrive() },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF0F172A)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().height(46.dp)
+                ) {
+                    Icon(Icons.Default.Cloud, contentDescription = null, tint = Color(0xFF10B981))
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        if (state.cloudSigningIn) "Waiting for Google Sign-In..." else "Sign in with Google",
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 13.sp
+                    )
+                }
             }
         }
 
-        Text("Share Mobile Installations", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+        // 2. Cloud Installations on Google Drive -> Download to Mobile
+        if (isConnected) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                Text("Installations on Google Drive", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                Text("${state.cloudInstallations.size} cloud", color = GoEmerald, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+            }
+
+            if (state.cloudLoading && state.cloudInstallations.isEmpty()) {
+                Text("Loading GoLauncher Sync folder...", color = Color(0xFF94A3B8), fontSize = 12.sp)
+            } else if (state.cloudInstallations.isEmpty()) {
+                Text("No cloud backups yet. Upload from PC or Mobile below!", color = Color.Gray, fontSize = 12.sp)
+            } else {
+                state.cloudInstallations.forEach { item ->
+                    val isLocalMatch = state.profiles.any { it.syncUuid == item.syncUuid }
+                    val sizeLabel = if (item.sizeBytes < 1024 * 1024) {
+                        "${maxOf(1L, item.sizeBytes / 1024)} KB"
+                    } else {
+                        String.format("%.1f MB", item.sizeBytes.toDouble() / (1024.0 * 1024.0))
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(GoCardBg)
+                            .border(1.dp, GoCardBorder, RoundedCornerShape(16.dp))
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(item.profileName, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                        Text(
+                            "MC ${item.gameVersion} • ${item.loader.uppercase()} • ${item.modCount} Mods • $sizeLabel • ${item.originDevice}" +
+                                if (item.hasWorlds) " • Worlds" else "",
+                            color = Color(0xFF94A3B8),
+                            fontSize = 11.sp
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Button(
+                                enabled = state.cloudBusyId == null && !state.isBusyTask,
+                                onClick = { vm.downloadInstallationFromDrive(item.fileId) },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f).height(42.dp)
+                            ) {
+                                Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (isLocalMatch) "Sync Down" else "Download", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                enabled = state.cloudBusyId == null,
+                                onClick = { vm.deleteCloudInstallation(item.fileId) },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.height(42.dp)
+                            ) {
+                                Icon(Icons.Default.Delete, contentDescription = null, tint = Color(0xFFFDA4AF), modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Upload Local Mobile Installations -> Google Drive
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Upload Mobile Installations", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Worlds", color = Color(0xFF94A3B8), fontSize = 11.sp)
+                Spacer(Modifier.width(4.dp))
+                Switch(checked = includeWorlds, onCheckedChange = { includeWorlds = it })
+            }
+        }
+
         if (state.profiles.isEmpty()) {
-            Text("No local installations to share yet.", color = Color.Gray, fontSize = 13.sp)
+            Text("No local installations yet.", color = Color.Gray, fontSize = 13.sp)
         } else {
             state.profiles.forEach { prof ->
+                val syncedInCloud = state.cloudInstallations.any { it.syncUuid == prof.syncUuid }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1300,25 +1429,70 @@ fun GoSyncWorkspaceScreen(state: LauncherUiState, vm: LauncherViewModel) {
                         ProfileAvatarIcon(prof.icon, size = 44.dp)
                         Column(Modifier.weight(1f)) {
                             Text(prof.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            Text("MC ${prof.gameVersion} • ${prof.modCount} Mods • Rev #${prof.syncRevision}", color = Color.Gray, fontSize = 11.sp)
+                            Text("MC ${prof.gameVersion} • ${prof.loader.uppercase()} • ${prof.modCount} Mods", color = Color.Gray, fontSize = 11.sp)
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        OutlinedButton(
-                            onClick = { vm.exportGoSyncManifestFile(prof.id) },
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.weight(1f).height(42.dp)
-                        ) {
-                            Text("Export File", fontSize = 12.sp)
-                        }
-                        Button(
-                            onClick = { vm.hostProfileOnLan(prof.id) },
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.weight(1f).height(42.dp)
-                        ) {
-                            Text("Host on Wi-Fi", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        }
+                    Button(
+                        enabled = isConnected && state.cloudBusyId == null && !state.isBusyTask,
+                        onClick = { vm.uploadInstallationToDrive(prof.id, includeWorlds) },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().height(42.dp)
+                    ) {
+                        Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            if (syncedInCloud) "Update on Google Drive" else "Upload to Google Drive",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
+                }
+            }
+        }
+
+        // 4. Collapsible Wi-Fi LAN Sync (Bonus Offline Mode)
+        OutlinedButton(
+            onClick = { showLanSync = !showLanSync },
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(if (showLanSync) "Hide Local Wi-Fi Sync" else "Local Wi-Fi Sync (Offline)", fontSize = 12.sp)
+        }
+
+        if (showLanSync) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(GoCardBg)
+                    .border(1.dp, GoCardBorder, RoundedCornerShape(16.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Pull Installation Over Wi-Fi", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+                Text(
+                    "Phone Wi-Fi Address: ${state.localLanIp}:${state.settings.gosyncLanPort}",
+                    color = GoEmerald,
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+                OutlinedTextField(
+                    value = peerHost,
+                    onValueChange = { peerHost = it },
+                    placeholder = { Text("Peer IP (e.g. 192.168.1.45)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Button(
+                    enabled = !state.isBusyTask && peerHost.isNotBlank(),
+                    onClick = { vm.pullProfileFromLanPeer(peerHost) },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().height(44.dp)
+                ) {
+                    Icon(Icons.Default.Sync, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Pull Over Wi-Fi", fontWeight = FontWeight.ExtraBold)
                 }
             }
         }

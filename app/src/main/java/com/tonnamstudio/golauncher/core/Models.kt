@@ -264,3 +264,34 @@ data class ActiveGameSessionMarker(
     val logPath: String,
     val startedAtMs: Long
 )
+
+@Serializable
+data class GoogleDriveStatus(
+    val connected: Boolean = false,
+    val email: String? = null,
+    val name: String? = null,
+    val avatarUrl: String? = null,
+    val authError: String? = null
+)
+
+@Serializable
+data class GoogleDriveAuthStart(
+    val authUrl: String
+)
+
+@Serializable
+data class CloudInstallationEntry(
+    val fileId: String,
+    val syncUuid: String,
+    val profileName: String,
+    val gameVersion: String,
+    val loader: String,
+    val loaderVersion: String? = null,
+    val modCount: Int = 0,
+    val hasWorlds: Boolean = false,
+    val originPlatform: String = "unknown",
+    val originDevice: String = "GoLauncher Device",
+    val revision: Long = 1,
+    val sizeBytes: Long = 0,
+    val updatedAt: String = ""
+)

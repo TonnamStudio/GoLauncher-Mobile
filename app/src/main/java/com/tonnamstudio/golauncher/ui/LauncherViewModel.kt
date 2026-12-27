@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.app.Application
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Process
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
@@ -47,8 +48,8 @@ enum class InstallationTab(val title: String) {
 
 data class LauncherUiState(
     val isBooting: Boolean = true,
-    val bootStage: String = "Initializing GoLauncher Mobile 1.0.6...",
-    val version: String = "1.0.6",
+    val bootStage: String = "Initializing GoLauncher Mobile 1.0.7...",
+    val version: String = "1.0.7",
     val detectedGpu: String = "Detecting Mobile GPU...",
     val deviceRamMb: Int = 8192,
     val localLanIp: String = "127.0.0.1",
@@ -100,7 +101,15 @@ data class LauncherUiState(
     val lastCrash: CrashReportAdvice? = null,
     val lastCrashLogText: String? = null,
     val crashModalOpen: Boolean = false,
-    val toastMessage: String? = null
+    val toastMessage: String? = null,
+
+    // Google Drive Cloud Sync (PC <-> Mobile)
+    val googleDriveStatus: GoogleDriveStatus = GoogleDriveStatus(),
+    val cloudInstallations: List<CloudInstallationEntry> = emptyList(),
+    val cloudLoading: Boolean = false,
+    val cloudSigningIn: Boolean = false,
+    val cloudBusyId: String? = null,
+    val cloudError: String? = null
 )
 
 class LauncherViewModel(app: Application) : AndroidViewModel(app) {
@@ -927,6 +936,194 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // 1-Click GitHub `.apk` Self-Updater!
+    fun loadGoogleDriveStatus() {
+        viewModelScope.launch {
+            RustCoreBridge.call<GoogleDriveStatus>("google_drive_get_status").onSuccess { status ->
+                _state.update { it.copy(googleDriveStatus = status, cloudError = status.authError) }
+                if (status.connected) {
+                    refreshCloudInstallations(silent = true)
+                }
+            }
+        }
+    }
+
+    fun signInGoogleDrive() {
+        if (_state.value.cloudSigningIn) return
+        viewModelScope.launch {
+            _state.update { it.copy(cloudSigningIn = true, cloudError = null) }
+            RustCoreBridge.call<GoogleDriveAuthStart>("google_drive_start_auth").onSuccess { start ->
+                val ctx = getApplication<Application>()
+                runCatching {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(start.authUrl)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    ctx.startActivity(intent)
+                }.onFailure { err ->
+                    _state.update { it.copy(cloudSigningIn = false, cloudError = "Unable to open browser: ${err.message}") }
+                    return@launch
+                }
+
+                // Poll localhost OAuth completion while user completes sign-in in Chrome
+                for (attempt in 0 until 150) {
+                    delay(1200)
+                    val st = RustCoreBridge.call<GoogleDriveStatus>("google_drive_get_status").getOrNull()
+                    if (st != null && st.connected) {
+                        _state.update {
+                            it.copy(
+                                googleDriveStatus = st,
+                                cloudSigningIn = false,
+                                cloudError = null
+                            )
+                        }
+                        showToast("Connected Google Drive (${st.email ?: "Signed in"})!")
+                        refreshCloudInstallations(silent = true)
+                        return@launch
+                    }
+                    if (!st?.authError.isNullOrBlank()) {
+                        _state.update {
+                            it.copy(
+                                googleDriveStatus = st!!,
+                                cloudSigningIn = false,
+                                cloudError = st.authError
+                            )
+                        }
+                        showToast("Google Sign-In failed: ${st.authError}")
+                        return@launch
+                    }
+                }
+                _state.update { it.copy(cloudSigningIn = false) }
+            }.onFailure { err ->
+                _state.update { it.copy(cloudSigningIn = false, cloudError = err.message) }
+                showToast("Google Sign-In error: ${err.message}")
+            }
+        }
+    }
+
+    fun signOutGoogleDrive() {
+        viewModelScope.launch {
+            RustCoreBridge.call<GoogleDriveStatus>("google_drive_sign_out").onSuccess { status ->
+                _state.update {
+                    it.copy(
+                        googleDriveStatus = status,
+                        cloudInstallations = emptyList(),
+                        cloudError = null
+                    )
+                }
+                showToast("Disconnected from Google Drive")
+            }
+        }
+    }
+
+    fun refreshCloudInstallations(silent: Boolean = false) {
+        viewModelScope.launch {
+            _state.update { it.copy(cloudLoading = true, cloudError = null) }
+            RustCoreBridge.call<List<CloudInstallationEntry>>("google_drive_list").onSuccess { list ->
+                _state.update {
+                    it.copy(
+                        cloudInstallations = list,
+                        cloudLoading = false,
+                        cloudError = null
+                    )
+                }
+                if (!silent) showToast("Synced ${list.size} installation(s) from Google Drive")
+            }.onFailure { err ->
+                _state.update { it.copy(cloudLoading = false, cloudError = err.message) }
+                if (!silent) showToast("Drive sync failed: ${err.message}")
+            }
+        }
+    }
+
+    fun uploadInstallationToDrive(profileId: String, includeWorlds: Boolean) {
+        if (_state.value.cloudBusyId != null) return
+        viewModelScope.launch {
+            _state.update { it.copy(cloudBusyId = profileId, cloudError = null, isBusyTask = true) }
+            startProgressPolling()
+            RustCoreBridge.call<CloudInstallationEntry>(
+                "google_drive_upload",
+                buildJsonObject {
+                    put("profileId", profileId)
+                    put("includeWorlds", includeWorlds)
+                }
+            ).onSuccess { entry ->
+                _state.update { s ->
+                    s.copy(
+                        cloudBusyId = null,
+                        isBusyTask = false,
+                        cloudError = null,
+                        cloudInstallations = listOf(entry) + s.cloudInstallations.filter {
+                            it.syncUuid != entry.syncUuid && it.fileId != entry.fileId
+                        }
+                    )
+                }
+                showToast("Uploaded '${entry.profileName}' to Google Drive!")
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        cloudBusyId = null,
+                        isBusyTask = false,
+                        cloudError = err.message
+                    )
+                }
+                showToast("Upload failed: ${err.message}")
+            }
+        }
+    }
+
+    fun downloadInstallationFromDrive(fileId: String) {
+        if (_state.value.cloudBusyId != null) return
+        viewModelScope.launch {
+            _state.update { it.copy(cloudBusyId = fileId, cloudError = null, isBusyTask = true) }
+            startProgressPolling()
+            RustCoreBridge.call<GameProfile>(
+                "google_drive_download",
+                buildJsonObject { put("fileId", fileId) }
+            ).onSuccess { prof ->
+                val list = RustCoreBridge.call<List<GameProfile>>("list_profiles")
+                    .getOrDefault(_state.value.profiles)
+                _state.update {
+                    it.copy(
+                        profiles = list,
+                        cloudBusyId = null,
+                        isBusyTask = false,
+                        cloudError = null
+                    )
+                }
+                showToast("Downloaded '${prof.name}' from Google Drive!")
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        cloudBusyId = null,
+                        isBusyTask = false,
+                        cloudError = err.message
+                    )
+                }
+                showToast("Download failed: ${err.message}")
+            }
+        }
+    }
+
+    fun deleteCloudInstallation(fileId: String) {
+        if (_state.value.cloudBusyId != null) return
+        viewModelScope.launch {
+            _state.update { it.copy(cloudBusyId = fileId, cloudError = null) }
+            RustCoreBridge.call<Boolean>(
+                "google_drive_delete",
+                buildJsonObject { put("fileId", fileId) }
+            ).onSuccess {
+                _state.update { s ->
+                    s.copy(
+                        cloudBusyId = null,
+                        cloudInstallations = s.cloudInstallations.filter { it.fileId != fileId }
+                    )
+                }
+                showToast("Deleted cloud backup from Google Drive")
+            }.onFailure { err ->
+                _state.update { it.copy(cloudBusyId = null, cloudError = err.message) }
+                showToast("Delete failed: ${err.message}")
+            }
+        }
+    }
+
     fun setUpdateModalOpen(open: Boolean) {
         _state.update { it.copy(updateModalOpen = open) }
     }
