@@ -625,6 +625,7 @@ pub fn build_renderer_environment(
 
     let gl_lib_name = match effective.as_str() {
         "turnip_zink" => {
+            env.push(("AMETHYST_RENDERER".into(), "vulkan_zink".into()));
             env.push(("GOLAUNCHER_RENDERER".into(), "vulkan_zink".into()));
             env.push(("MESA_LOADER_DRIVER_OVERRIDE".into(), "zink".into()));
             env.push(("GALLIUM_DRIVER".into(), "zink".into()));
@@ -634,12 +635,14 @@ pub fn build_renderer_environment(
             "libOSMesa_zink.so".to_string()
         }
         "ltw" => {
+            env.push(("AMETHYST_RENDERER".into(), "opengles3_ltw".into()));
             env.push(("GOLAUNCHER_RENDERER".into(), "opengles3_ltw".into()));
             env.push(("POJAVEXEC_EGL".into(), "libltw.so".into()));
             env.push(("LIBGL_ES".into(), "3".into()));
             "libltw.so".to_string()
         }
         "holy_gl4es" => {
+            env.push(("AMETHYST_RENDERER".into(), "opengles2".into()));
             env.push(("GOLAUNCHER_RENDERER".into(), "opengles2".into()));
             env.push(("LIBGL_ES".into(), "2".into()));
             env.push(("LIBGL_MIPMAP".into(), "3".into()));
@@ -650,8 +653,9 @@ pub fn build_renderer_environment(
         }
         _ => {
             // MobileGlues 2.0 (OpenGL 4.6 over OpenGL ES 3.2 + Scoped-Storage-Safe MG_DIR_PATH)
-            // NOTE: Intentionally omit POJAV_RENDERER so Sodium 0.6+/0.8+ PostLaunchChecks passes cleanly!
+            // NOTE: Keep AMETHYST_RENDERER (required by LWJGL GLFW.glfwCreateWindow) while omitting POJAV_RENDERER (so Sodium 0.6+/0.8+ passes)!
             let _ = fs::create_dir_all(&paths.mobileglues_dir);
+            env.push(("AMETHYST_RENDERER".into(), "opengles_mobileglues".into()));
             env.push(("GOLAUNCHER_RENDERER".into(), "opengles_mobileglues".into()));
             env.push(("POJAVEXEC_EGL".into(), "libmobileglues.so".into()));
             env.push((

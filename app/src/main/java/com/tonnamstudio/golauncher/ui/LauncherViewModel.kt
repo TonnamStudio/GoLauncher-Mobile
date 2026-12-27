@@ -48,8 +48,8 @@ enum class InstallationTab(val title: String) {
 
 data class LauncherUiState(
     val isBooting: Boolean = true,
-    val bootStage: String = "Initializing GoLauncher Mobile 1.0.9...",
-    val version: String = "1.0.9",
+    val bootStage: String = "Initializing GoLauncher Mobile 1.0.10...",
+    val version: String = "1.0.10",
     val detectedGpu: String = "Detecting Mobile GPU...",
     val deviceRamMb: Int = 8192,
     val localLanIp: String = "127.0.0.1",
