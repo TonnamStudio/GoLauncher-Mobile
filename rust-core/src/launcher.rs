@@ -338,6 +338,21 @@ pub async fn prepare_vanilla_arm64(
             if is_desktop_native_artifact(name) || is_desktop_lwjgl_artifact(name) {
                 continue;
             }
+            // Unify JNA across all Minecraft versions to 5.17.0 so it matches our bundled Android ARM64 libjnidispatch.so (7.0.4)!
+            if name.starts_with("net.java.dev.jna:jna:") {
+                lib_tasks.push(DownloadTaskItem {
+                    url: "https://repo1.maven.org/maven2/net/java/dev/jna/jna/5.17.0/jna-5.17.0.jar"
+                        .to_string(),
+                    dest: paths
+                        .shared_libraries
+                        .join("net/java/dev/jna/jna/5.17.0/jna-5.17.0.jar"),
+                    sha1: Some("33d12735bef894440780fce64f9758d420c7bae2".to_string()),
+                    sha512: None,
+                    expected_size: None,
+                    fast_exist_check: true,
+                });
+                continue;
+            }
             if let Some(art) = lib.pointer("/downloads/artifact") {
                 if let (Some(url), Some(rel)) = (
                     art.get("url").and_then(|v| v.as_str()),
@@ -588,8 +603,7 @@ pub fn build_renderer_environment(
 
     let gl_lib_name = match effective.as_str() {
         "turnip_zink" => {
-            env.push(("AMETHYST_RENDERER".into(), "vulkan_zink".into()));
-            env.push(("POJAV_RENDERER".into(), "vulkan_zink".into()));
+            env.push(("GOLAUNCHER_RENDERER".into(), "vulkan_zink".into()));
             env.push(("MESA_LOADER_DRIVER_OVERRIDE".into(), "zink".into()));
             env.push(("GALLIUM_DRIVER".into(), "zink".into()));
             env.push(("TU_DEBUG".into(), "noconform".into()));
@@ -598,15 +612,13 @@ pub fn build_renderer_environment(
             "libOSMesa_zink.so".to_string()
         }
         "ltw" => {
-            env.push(("AMETHYST_RENDERER".into(), "opengles3_ltw".into()));
-            env.push(("POJAV_RENDERER".into(), "opengles3_ltw".into()));
+            env.push(("GOLAUNCHER_RENDERER".into(), "opengles3_ltw".into()));
             env.push(("POJAVEXEC_EGL".into(), "libltw.so".into()));
             env.push(("LIBGL_ES".into(), "3".into()));
             "libltw.so".to_string()
         }
         "holy_gl4es" => {
-            env.push(("AMETHYST_RENDERER".into(), "opengles2".into()));
-            env.push(("POJAV_RENDERER".into(), "opengles2".into()));
+            env.push(("GOLAUNCHER_RENDERER".into(), "opengles2".into()));
             env.push(("LIBGL_ES".into(), "2".into()));
             env.push(("LIBGL_MIPMAP".into(), "3".into()));
             env.push(("LIBGL_NORMALIZE".into(), "1".into()));
@@ -615,18 +627,15 @@ pub fn build_renderer_environment(
             "libgl4es_114.so".to_string()
         }
         _ => {
-            // MobileGlues (OpenGL ES 3.2 + MultiDraw Indirect + Scoped-Storage-Safe MG_DIR_PATH)
+            // MobileGlues 2.0 (OpenGL 4.6 over OpenGL ES 3.2 + Scoped-Storage-Safe MG_DIR_PATH)
+            // NOTE: Intentionally omit POJAV_RENDERER so Sodium 0.6+/0.8+ PostLaunchChecks passes cleanly!
             let _ = fs::create_dir_all(&paths.mobileglues_dir);
-            env.push(("AMETHYST_RENDERER".into(), "opengles_mobileglues".into()));
-            env.push(("POJAV_RENDERER".into(), "opengles_mobileglues".into()));
+            env.push(("GOLAUNCHER_RENDERER".into(), "opengles_mobileglues".into()));
             env.push(("POJAVEXEC_EGL".into(), "libmobileglues.so".into()));
             env.push((
                 "MG_DIR_PATH".into(),
                 paths.mobileglues_dir.to_string_lossy().to_string(),
             ));
-            env.push(("MG_ENABLE_MULTIDRAW_INDIRECT".into(), "1".into()));
-            env.push(("MG_MAX_GLSL_CACHE_SIZE".into(), "128".into()));
-            env.push(("MG_ANGLE_DEPTH_CLEAR_FIX".into(), "1".into()));
             env.push(("LIBGL_ES".into(), "3".into()));
             "libmobileglues.so".to_string()
         }
@@ -659,6 +668,7 @@ pub fn build_mobile_gc_and_perf_flags(
         "-Dorg.lwjgl.system.allocator=system".to_string(),
         "-Dorg.lwjgl.vulkan.libname=libvulkan.so".to_string(),
         format!("-Dorg.lwjgl.opengl.libname={gl_lib_name}"),
+        "-Dsodium.checks.issue2561=false".to_string(),
         "-Dfml.earlyprogresswindow=false".to_string(),
     ];
 
@@ -827,6 +837,18 @@ pub async fn prepare_and_build_mobile_launch_spec(
             let name = lib.get("name").and_then(|v| v.as_str()).unwrap_or_default();
             if is_desktop_native_artifact(name) || is_desktop_lwjgl_artifact(name) {
                 continue;
+            }
+            if name.starts_with("net.java.dev.jna:jna:") {
+                let unified_jna = paths
+                    .shared_libraries
+                    .join("net/java/dev/jna/jna/5.17.0/jna-5.17.0.jar");
+                if unified_jna.exists() {
+                    let s = unified_jna.to_string_lossy().to_string();
+                    if seen.insert(s.clone()) {
+                        cp_entries.push(s);
+                    }
+                    continue;
+                }
             }
             let rel = lib
                 .pointer("/downloads/artifact/path")

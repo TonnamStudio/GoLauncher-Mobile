@@ -70,16 +70,26 @@ object MobileRuntimeManager {
         runCatching {
             val mgDir = File(execDataDir, "MobileGlues").apply { mkdirs() }
             val mgCfg = File(mgDir, "config.json")
-            if (!mgCfg.exists()) {
+            val shouldWriteCfg = !mgCfg.exists() ||
+                !runCatching { mgCfg.readText().contains("customGLVersion") }.getOrDefault(false)
+            if (shouldWriteCfg) {
                 mgCfg.writeText(
                     """
                     {
-                      "maxGlslCacheSize": 64,
+                      "enableANGLE": 0,
+                      "enableNoError": 1,
+                      "enableExtComputeShader": 0,
+                      "enableExtTimerQuery": 1,
                       "enableExtDirectStateAccess": 1,
-                      "enableExtTimerQuery": 1
+                      "maxGlslCacheSize": 64,
+                      "angleDepthClearFixMode": 0,
+                      "customGLVersion": 46,
+                      "fsr1Setting": 0,
+                      "hideMGEnvLevel": 0
                     }
                     """.trimIndent()
                 )
+                mgCfg.setReadable(true, false)
             }
             val resolvFile = File(execDataDir, "resolv.conf")
             if (!resolvFile.exists()) {

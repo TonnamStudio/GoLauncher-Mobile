@@ -47,8 +47,8 @@ enum class InstallationTab(val title: String) {
 
 data class LauncherUiState(
     val isBooting: Boolean = true,
-    val bootStage: String = "Initializing GoLauncher Mobile 1.0.5...",
-    val version: String = "1.0.5",
+    val bootStage: String = "Initializing GoLauncher Mobile 1.0.6...",
+    val version: String = "1.0.6",
     val detectedGpu: String = "Detecting Mobile GPU...",
     val deviceRamMb: Int = 8192,
     val localLanIp: String = "127.0.0.1",
@@ -495,7 +495,19 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val runtimeLog = File(marker.logPath)
             val mcLatestLog = File(runtimeLog.parentFile, "latest.log")
+            val crashReportsDir = File(runtimeLog.parentFile?.parentFile, "crash-reports")
+            val newestCrashReport = crashReportsDir
+                .takeIf { it.isDirectory }
+                ?.listFiles { f -> f.isFile && f.name.startsWith("crash-") && f.name.endsWith(".txt") }
+                ?.filter { it.lastModified() >= marker.startedAtMs - 5_000L }
+                ?.maxByOrNull { it.lastModified() }
+
             val combinedLog = buildString {
+                if (newestCrashReport != null) {
+                    appendLine("=== Minecraft Crash Report (${newestCrashReport.name}) ===")
+                    appendLine(newestCrashReport.readLines().take(90).joinToString("\n"))
+                    appendLine()
+                }
                 if (runtimeLog.isFile) {
                     appendLine("=== GoLauncher Native & JVM Log ===")
                     appendLine(runtimeLog.readLines().takeLast(90).joinToString("\n"))

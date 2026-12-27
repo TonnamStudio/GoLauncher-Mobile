@@ -1,8 +1,8 @@
 {
-    "version":  "1.0.5",
-    "title":  "GoLauncher Mobile 1.0.5",
-    "notes":  "GoLauncher Mobile 1.0.5: Disabled Android 11-15 ARM64 Bionic heap pointer tagging for OpenJDK HotSpot compatibility and enabled 64 MB MobileGlues GLSL cache + DSA.",
+    "version":  "1.0.6",
+    "title":  "GoLauncher Mobile 1.0.6",
+    "notes":  "GoLauncher Mobile 1.0.6: Disabled Android 11-15 ARM64 Bionic heap pointer tagging for OpenJDK HotSpot compatibility and enabled 64 MB MobileGlues GLSL cache + DSA.",
     "publishedAt":  "2026-12-27",
-    "assetName":  "GoLauncher-Mobile_1.0.5_arm64-v8a.apk",
-    "apkUrl":  "https://github.com/TonnamStudio/GoLauncher-Mobile/raw/main/apk/GoLauncher-Mobile_1.0.5_arm64-v8a.apk"
+    "assetName":  "GoLauncher-Mobile_1.0.6_arm64-v8a.apk",
+    "apkUrl":  "https://github.com/TonnamStudio/GoLauncher-Mobile/raw/main/apk/GoLauncher-Mobile_1.0.6_arm64-v8a.apk"
 }
