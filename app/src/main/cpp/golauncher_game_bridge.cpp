@@ -193,8 +193,9 @@ jlong JNICALL ndlopen_bugfix(JNIEnv* /*env*/, jclass /*cls*/, jlong filename_ptr
         }
     }
     if (!handle) {
+        const char* err = dlerror();
         append_runtime_log(std::string("[GoLauncherLWJGL] ndlopen('") + filename + "') failed: " +
-                           (dlerror() ? dlerror() : "unknown"));
+                           (err ? err : "unknown"));
     }
     return reinterpret_cast<jlong>(handle);
 }
@@ -271,8 +272,9 @@ bool load_egl_dispatch() {
         if (handle) {
             append_runtime_log(std::string("[GoLauncherEGL] Bound custom EGL provider: ") + custom_egl);
         } else {
+            const char* err = dlerror();
             append_runtime_log(std::string("[GoLauncherEGL] Custom EGL fallback to system libEGL.so: ") +
-                               (dlerror() ? dlerror() : "unknown"));
+                               (err ? err : "unknown"));
         }
     }
     if (!handle) {
@@ -1289,8 +1291,9 @@ Java_com_tonnamstudio_golauncher_engine_NativeGameBridge_nativeLaunchEmbeddedOpe
         if (gl_h) {
             append_runtime_log("[GoLauncherEngine] Loaded graphics renderer: " + renderer_so);
         } else {
+            const char* err = dlerror();
             append_runtime_log(std::string("[GoLauncherEngine] Renderer dlopen note: ") +
-                               (dlerror() ? dlerror() : "unknown"));
+                               (err ? err : "unknown"));
         }
     }
     for (const char* so_name : {"libopenal.so", "libjnidispatch.so"}) {
