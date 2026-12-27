@@ -884,6 +884,8 @@ Java_org_lwjgl_glfw_GLFW_nativeInitializeGLFWNativeBridge(JNIEnv* env, jclass /*
         jobject buf = env->GetStaticObjectField(g_vm_glfw_class, mouse_fid);
         if (buf) g_mouse_down_buffer = static_cast<jbyte*>(env->GetDirectBufferAddress(buf));
     }
+    // Ensure touch/mouse/keyboard input is live as soon as GLFW initializes the native bridge
+    g_input_ready.store(true, std::memory_order_release);
 }
 
 #define DEFINE_GLFW_CALLBACK_SETTER(NAME) \
@@ -892,6 +894,7 @@ GL_EXPORT JNIEXPORT jlong JNICALL Java_org_lwjgl_glfw_GLFW_nglfwSet##NAME##Callb
 ) { \
     jlong prev = static_cast<jlong>(reinterpret_cast<uintptr_t>(g_cb_##NAME)); \
     g_cb_##NAME = reinterpret_cast<GLFW_invoke_##NAME##_func>(static_cast<uintptr_t>(callbackptr)); \
+    if (callbackptr != 0) g_input_ready.store(true, std::memory_order_release); \
     return prev; \
 }
 
@@ -957,7 +960,9 @@ GL_EXPORT JNIEXPORT jboolean JNICALL
 Java_org_lwjgl_glfw_CallbackBridge_nativeSetInputReady(
     JNIEnv* /*env*/, jclass /*clazz*/, jboolean inputReady
 ) {
-    g_input_ready.store(inputReady == JNI_TRUE, std::memory_order_release);
+    if (inputReady == JNI_TRUE) {
+        g_input_ready.store(true, std::memory_order_release);
+    }
     // Return JNI_TRUE so GLFW pumps input safely on the render thread via pojavPumpEvents!
     return JNI_TRUE;
 }
@@ -1068,11 +1073,18 @@ Java_com_tonnamstudio_golauncher_engine_NativeGameBridge_nativeAttachSurface(
          physical_w, physical_h, target_w, target_h, clamped_pct);
 }
 
+static inline bool is_glfw_input_available() {
+    return g_input_ready.load(std::memory_order_acquire) ||
+           g_cb_CursorPos != nullptr ||
+           g_cb_MouseButton != nullptr ||
+           g_cb_Key != nullptr;
+}
+
 GL_EXPORT JNIEXPORT void JNICALL
 Java_com_tonnamstudio_golauncher_engine_NativeGameBridge_nativePushPointer(
     JNIEnv* /*env*/, jclass /*clazz*/, jfloat x, jfloat y
 ) {
-    if (!g_input_ready.load(std::memory_order_acquire)) return;
+    if (!is_glfw_input_available()) return;
     if (!g_cursor_entered.exchange(true)) {
         enqueue_glfw_event(EVENT_TYPE_CURSOR_ENTER, 1, 0, 0, 0);
     }
@@ -1084,7 +1096,7 @@ GL_EXPORT JNIEXPORT void JNICALL
 Java_com_tonnamstudio_golauncher_engine_NativeGameBridge_nativePushMouseButton(
     JNIEnv* /*env*/, jclass /*clazz*/, jint button, jboolean pressed
 ) {
-    if (!g_input_ready.load(std::memory_order_acquire)) return;
+    if (!is_glfw_input_available()) return;
     const int action = pressed ? 1 : 0;
     if (g_mouse_down_buffer && button >= 0 && button < 8) {
         g_mouse_down_buffer[button] = static_cast<jbyte>(action);
@@ -1096,7 +1108,7 @@ GL_EXPORT JNIEXPORT void JNICALL
 Java_com_tonnamstudio_golauncher_engine_NativeGameBridge_nativePushKey(
     JNIEnv* /*env*/, jclass /*clazz*/, jint glfw_keycode, jboolean pressed, jint mods
 ) {
-    if (!g_input_ready.load(std::memory_order_acquire)) return;
+    if (!is_glfw_input_available()) return;
     const int action = pressed ? 1 : 0;
     if (g_key_down_buffer && glfw_keycode >= 32 && (glfw_keycode - 31) < 317) {
         g_key_down_buffer[glfw_keycode - 31] = static_cast<jbyte>(action);
@@ -1108,7 +1120,7 @@ GL_EXPORT JNIEXPORT void JNICALL
 Java_com_tonnamstudio_golauncher_engine_NativeGameBridge_nativePushChar(
     JNIEnv* /*env*/, jclass /*clazz*/, jint codepoint
 ) {
-    if (!g_input_ready.load(std::memory_order_acquire)) return;
+    if (!is_glfw_input_available()) return;
     enqueue_glfw_event(EVENT_TYPE_CHAR, codepoint, 0, 0, 0);
 }
 
@@ -1116,7 +1128,7 @@ GL_EXPORT JNIEXPORT void JNICALL
 Java_com_tonnamstudio_golauncher_engine_NativeGameBridge_nativePushScroll(
     JNIEnv* /*env*/, jclass /*clazz*/, jfloat dx, jfloat dy
 ) {
-    if (!g_input_ready.load(std::memory_order_acquire)) return;
+    if (!is_glfw_input_available()) return;
     enqueue_glfw_event(EVENT_TYPE_SCROLL, static_cast<int>(dx), static_cast<int>(dy), 0, 0);
 }
 

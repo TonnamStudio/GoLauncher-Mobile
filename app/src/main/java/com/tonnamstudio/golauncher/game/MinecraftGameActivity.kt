@@ -7,18 +7,18 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Build
 import android.os.Bundle
-import android.text.Editable
 import android.text.InputType
-import android.text.TextWatcher
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.View
 import android.view.WindowManager
+import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
-import android.widget.EditText
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -281,15 +281,15 @@ private fun IsolatedGameScreen(
     var pinnedCores by remember { mutableIntStateOf(0) }
     var jvmExitCode by remember { mutableStateOf<Int?>(null) }
     var logLines by remember { mutableStateOf(listOf<String>()) }
-    var keyboardEditRef by remember { mutableStateOf<EditText?>(null) }
+    var keyboardViewRef by remember { mutableStateOf<View?>(null) }
     val resFactor = remember(spec.resolutionScale) { spec.resolutionScale.coerceIn(50, 100) / 100f }
 
     fun toggleSoftKeyboard() {
-        val edit = keyboardEditRef ?: return
-        edit.post {
-            edit.requestFocus()
-            val imm = edit.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-            imm?.showSoftInput(edit, InputMethodManager.SHOW_FORCED)
+        val v = keyboardViewRef ?: return
+        v.post {
+            v.requestFocus()
+            val imm = v.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.showSoftInput(v, InputMethodManager.SHOW_IMPLICIT)
         }
     }
 
@@ -391,78 +391,10 @@ private fun IsolatedGameScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-        // Hidden Android IME Keyboard Bridge (forwards soft keyboard text, Enter & Backspace directly to GLFW!)
+        // Zero-Duplication Android IME InputConnection Bridge (fixes Samsung/Gboard composing text duplication!)
         AndroidView(
             factory = { ctx ->
-                var updating = false
-                EditText(ctx).apply {
-                    isFocusable = true
-                    isFocusableInTouchMode = true
-                    inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-                    imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_ACTION_DONE
-                    setText(" ")
-                    setSelection(1)
-                    alpha = 0f
-
-                    setOnEditorActionListener { _, actionId, _ ->
-                        if (actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_GO) {
-                            tapKey(GlfwKeys.KEY_ENTER)
-                            val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                            imm?.hideSoftInputFromWindow(windowToken, 0)
-                            true
-                        } else {
-                            false
-                        }
-                    }
-
-                    setOnKeyListener { _, keyCode, event ->
-                        if (event?.action == KeyEvent.ACTION_DOWN) {
-                            when (keyCode) {
-                                KeyEvent.KEYCODE_DEL -> {
-                                    tapKey(GlfwKeys.KEY_BACKSPACE)
-                                    return@setOnKeyListener true
-                                }
-                                KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
-                                    tapKey(GlfwKeys.KEY_ENTER)
-                                    val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                                    imm?.hideSoftInputFromWindow(windowToken, 0)
-                                    return@setOnKeyListener true
-                                }
-                            }
-                        }
-                        false
-                    }
-
-                    addTextChangedListener(object : TextWatcher {
-                        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-                        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-                        override fun afterTextChanged(s: Editable?) {
-                            if (updating || s == null) return
-                            updating = true
-                            val str = s.toString()
-                            if (str.isEmpty()) {
-                                // User pressed backspace on our sentinel space
-                                tapKey(GlfwKeys.KEY_BACKSPACE)
-                            } else {
-                                val typed = if (str.startsWith(" ")) str.substring(1) else str
-                                var i = 0
-                                while (i < typed.length) {
-                                    val cp = Character.codePointAt(typed, i)
-                                    if (cp == '\n'.code) {
-                                        tapKey(GlfwKeys.KEY_ENTER)
-                                    } else {
-                                        NativeGameBridge.nativePushChar(cp)
-                                    }
-                                    i += Character.charCount(cp)
-                                }
-                            }
-                            s.replace(0, s.length, " ")
-                            setSelection(1)
-                            updating = false
-                        }
-                    })
-                    keyboardEditRef = this
-                }
+                GameKeyboardInputView(ctx).also { keyboardViewRef = it }
             },
             modifier = Modifier.size(1.dp)
         )
@@ -763,6 +695,84 @@ private fun IsolatedGameScreen(
 private fun tapKey(glfwKey: Int) {
     NativeGameBridge.nativePushKey(glfwKey, true)
     NativeGameBridge.nativePushKey(glfwKey, false)
+}
+
+/**
+ * Direct Android IME View using a stateless BaseInputConnection (TYPE_NULL / non-composing).
+ * Prevents Samsung Keyboard & Gboard from re-sending composing buffer prefixes (e.g. "123" -> "112123").
+ */
+private class GameKeyboardInputView(context: Context) : View(context) {
+    init {
+        isFocusable = true
+        isFocusableInTouchMode = true
+    }
+
+    override fun onCheckIsTextEditor(): Boolean = true
+
+    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
+        outAttrs.inputType = InputType.TYPE_NULL
+        outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_ACTION_DONE
+        return object : BaseInputConnection(this, false) {
+            override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                if (!text.isNullOrEmpty()) {
+                    var i = 0
+                    while (i < text.length) {
+                        val cp = Character.codePointAt(text, i)
+                        if (cp == '\n'.code) {
+                            tapKey(GlfwKeys.KEY_ENTER)
+                        } else {
+                            NativeGameBridge.nativePushChar(cp)
+                        }
+                        i += Character.charCount(cp)
+                    }
+                }
+                return true
+            }
+
+            override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+                // Commit immediately without maintaining a composing buffer
+                return commitText(text, newCursorPosition)
+            }
+
+            override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+                val count = beforeLength.coerceAtLeast(1)
+                repeat(count) { tapKey(GlfwKeys.KEY_BACKSPACE) }
+                return true
+            }
+
+            override fun sendKeyEvent(event: KeyEvent): Boolean {
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    when (event.keyCode) {
+                        KeyEvent.KEYCODE_DEL -> {
+                            tapKey(GlfwKeys.KEY_BACKSPACE)
+                            return true
+                        }
+                        KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                            tapKey(GlfwKeys.KEY_ENTER)
+                            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                            imm?.hideSoftInputFromWindow(windowToken, 0)
+                            return true
+                        }
+                        else -> {
+                            val unicode = event.unicodeChar
+                            if (unicode > 0) {
+                                NativeGameBridge.nativePushChar(unicode)
+                                return true
+                            }
+                        }
+                    }
+                }
+                return super.sendKeyEvent(event)
+            }
+
+            override fun performEditorAction(editorAction: Int): Boolean {
+                tapKey(GlfwKeys.KEY_ENTER)
+                val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                imm?.hideSoftInputFromWindow(windowToken, 0)
+                return true
+            }
+        }
+    }
 }
 
 @Composable
