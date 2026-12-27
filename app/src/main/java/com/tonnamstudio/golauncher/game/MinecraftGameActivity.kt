@@ -137,8 +137,12 @@ class MinecraftGameActivity : ComponentActivity(), SensorEventListener {
 
         val logFile = File(spec.gameDir, "logs/golauncher_runtime.log").apply {
             parentFile?.mkdirs()
-            writeText("[GoLauncherMobile] Preparing isolated ':game' process for ${spec.profileName} (MC ${spec.gameVersion}, Java ${spec.requiredJavaMajor})...\n")
+            writeText("[GoLauncherMobile] Preparing isolated ':game' process for ${spec.profileName} (MC ${spec.gameVersion}, Java ${spec.requiredJavaMajor}, LWJGL ${spec.lwjglVersion})...\n")
         }
+        val sessionMarkerFile = File(execDataDir, "active_game_session.json")
+        val dm = resources.displayMetrics
+        val physW = maxOf(dm.widthPixels, dm.heightPixels).coerceAtLeast(1280)
+        val physH = minOf(dm.widthPixels, dm.heightPixels).coerceAtLeast(720)
 
         setContent {
             GoLauncherTheme {
@@ -147,7 +151,10 @@ class MinecraftGameActivity : ComponentActivity(), SensorEventListener {
                     execDataDir = execDataDir,
                     cacheTmpDir = cacheDir.absolutePath,
                     nativeLibDir = applicationInfo.nativeLibraryDir,
+                    initialWidth = physW,
+                    initialHeight = physH,
                     logFile = logFile,
+                    sessionMarkerFile = sessionMarkerFile,
                     hudOpacity = hudOpacity,
                     hudScale = hudScale,
                     onTouchSetCursor = { absX, absY ->
@@ -160,7 +167,10 @@ class MinecraftGameActivity : ComponentActivity(), SensorEventListener {
                         cursorY += dy
                         NativeGameBridge.nativePushPointer(cursorX, cursorY)
                     },
-                    onExitGame = { finish() }
+                    onExitGame = {
+                        runCatching { sessionMarkerFile.delete() }
+                        finish()
+                    }
                 )
             }
         }
@@ -239,7 +249,10 @@ private fun IsolatedGameScreen(
     execDataDir: String,
     cacheTmpDir: String,
     nativeLibDir: String,
+    initialWidth: Int,
+    initialHeight: Int,
     logFile: File,
+    sessionMarkerFile: File,
     hudOpacity: Float,
     hudScale: Float,
     onTouchSetCursor: (Float, Float) -> Unit,
@@ -283,18 +296,25 @@ private fun IsolatedGameScreen(
                 }
             }
 
+            val lwjglNativesDir = MobileRuntimeManager.resolveLwjglNativesDir(
+                execDataDir = execDataDir,
+                lwjglVersion = spec.lwjglVersion
+            )
+            val resolvPath = File(execDataDir, "resolv.conf").absolutePath
+            val scaledW = ((initialWidth * spec.resolutionScale.coerceIn(50, 100)) / 100).coerceAtLeast(640)
+            val scaledH = ((initialHeight * spec.resolutionScale.coerceIn(50, 100)) / 100).coerceAtLeast(360)
+            val cpuCores = Runtime.getRuntime().availableProcessors().coerceAtLeast(2)
+
             val jreLibPaths = listOf(
-                "${spec.javaHomeDir}/lib",
-                "${spec.javaHomeDir}/lib/server",
                 "${spec.javaHomeDir}/lib/jli",
-                "${spec.javaHomeDir}/jre/lib/aarch64",
-                "${spec.javaHomeDir}/jre/lib/aarch64/server",
+                "${spec.javaHomeDir}/lib",
                 "${spec.javaHomeDir}/jre/lib/aarch64/jli",
+                "${spec.javaHomeDir}/jre/lib/aarch64",
+                lwjglNativesDir,
                 nativeLibDir
             ).joinToString(":")
 
             NativeGameBridge.nativeSetEnvironment("JAVA_HOME", spec.javaHomeDir)
-            NativeGameBridge.nativeSetEnvironment("LD_LIBRARY_PATH", jreLibPaths)
             NativeGameBridge.nativeSetEnvironment("HOME", spec.gameDir)
             NativeGameBridge.nativeSetEnvironment("TMPDIR", cacheTmpDir)
 
@@ -306,12 +326,17 @@ private fun IsolatedGameScreen(
 
             val fullJvmOpts = buildList {
                 addAll(spec.jvmArgs)
+                add("-XX:ActiveProcessorCount=$cpuCores")
                 add("-Djava.home=${spec.javaHomeDir}")
                 add("-Djava.io.tmpdir=$cacheTmpDir")
                 add("-Dio.netty.native.workdir=$cacheTmpDir")
                 add("-Dorg.lwjgl.system.SharedLibraryExtractPath=$cacheTmpDir")
                 add("-Djna.boot.library.path=$nativeLibDir")
-                add("-Dorg.lwjgl.freetype.libname=$nativeLibDir/liblwjgl_freetype.so")
+                add("-Dorg.lwjgl.freetype.libname=$lwjglNativesDir/libfreetype.so")
+                add("-Dglfwstub.windowWidth=$scaledW")
+                add("-Dglfwstub.windowHeight=$scaledH")
+                add("-Dglfwstub.initEgl=false")
+                add("-Dext.net.resolvPath=$resolvPath")
                 add("-Duser.home=${spec.gameDir}")
                 add("-Duser.dir=${spec.gameDir}")
                 add("-Djava.library.path=$jreLibPaths")
@@ -322,6 +347,7 @@ private fun IsolatedGameScreen(
             val rc = NativeGameBridge.nativeLaunchEmbeddedOpenJdk(
                 javaHome = spec.javaHomeDir,
                 nativeLibDir = nativeLibDir,
+                lwjglNativesDir = lwjglNativesDir,
                 rendererSoPath = rendererSo,
                 gameDir = spec.gameDir,
                 mainClass = spec.mainClass,
@@ -330,7 +356,9 @@ private fun IsolatedGameScreen(
                 logFile = logFile.absolutePath
             )
             jvmExitCode = rc
-            if (rc != 0) {
+            if (rc == 0) {
+                runCatching { sessionMarkerFile.delete() }
+            } else {
                 showLogOverlay = true
             }
         }

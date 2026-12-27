@@ -21,6 +21,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tonnamstudio.golauncher.R
 
@@ -41,6 +44,18 @@ private val NAV_DESTINATIONS = listOf(
 fun GoLauncherApp(vm: LauncherViewModel = viewModel()) {
     val state by vm.state.collectAsState()
     var showNewInstallationModal by remember { mutableStateOf(false) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    // Detect abnormal ':game' process exit whenever user returns to MainActivity!
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                vm.checkReturnedGameSession()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     // Natural Android Back Gesture Handling!
     BackHandler(enabled = state.openInstallationId != null || state.activeSection != MobileNavSection.INSTALLATIONS) {
@@ -325,6 +340,15 @@ fun GoLauncherApp(vm: LauncherViewModel = viewModel()) {
             isBusy = state.isBusyTask,
             onInstallUpdate = vm::downloadAndInstallApkUpdate,
             onDismiss = { vm.setUpdateModalOpen(false) }
+        )
+    }
+
+    if (state.crashModalOpen && !state.lastCrashLogText.isNullOrBlank()) {
+        GameCrashDiagnosticModal(
+            crash = state.lastCrash,
+            logText = state.lastCrashLogText.orEmpty(),
+            onCopied = { vm.showToast("Copied full runtime log to clipboard!") },
+            onDismiss = vm::dismissCrashModal
         )
     }
 }

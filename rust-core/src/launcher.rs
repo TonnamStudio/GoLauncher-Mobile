@@ -653,7 +653,11 @@ pub fn build_mobile_gc_and_perf_flags(
         "-Dsun.rmi.dgc.server.gcInterval=2147483646".to_string(),
         "-Djava.awt.headless=true".to_string(),
         "-Dos.name=Linux".to_string(),
+        "-Djdk.lang.Process.launchMechanism=FORK".to_string(),
+        "-Dloader.disable_forked_guis=true".to_string(),
+        "-Dlog4j2.formatMsgNoLookups=true".to_string(),
         "-Dorg.lwjgl.system.allocator=system".to_string(),
+        "-Dorg.lwjgl.vulkan.libname=libvulkan.so".to_string(),
         format!("-Dorg.lwjgl.opengl.libname={gl_lib_name}"),
         "-Dfml.earlyprogresswindow=false".to_string(),
     ];
@@ -739,26 +743,77 @@ pub async fn prepare_and_build_mobile_launch_spec(
         }
     };
 
+    // Detect whether target Minecraft version expects LWJGL 3.4.x (MC 26.x+) or LWJGL 3.3.3 (MC <= 1.21.11)
+    let uses_lwjgl34 = effective_json
+        .get("libraries")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter().any(|lib| {
+                lib.get("name")
+                    .and_then(|n| n.as_str())
+                    .map(|n| n.starts_with("org.lwjgl:lwjgl:3.4"))
+                    .unwrap_or(false)
+            })
+        })
+        .unwrap_or(java_major >= 25);
+
+    let lwjgl_version = if uses_lwjgl34 {
+        "3.4.1".to_string()
+    } else {
+        "3.3.3".to_string()
+    };
+
     // Build Android ARM64 Classpath (`:` separator on Linux/Android!)
-    // 1. Prepend bundled Android ARM64 LWJGL 3.3.3 + GLFW EGL Bridge JARs first!
+    // 1. Prepend bundled Android ARM64 LWJGL (3.3.3 or 3.4.1) + GLFW Bridge JARs first!
     let mut cp_entries = Vec::new();
     let mut seen = HashSet::new();
-    for jar_name in [
-        "lwjgl-3.3.3-merged-modules.jar",
-        "lwjgl.jar",
-        "lwjgl-stb.jar",
-        "lwjgl-openal.jar",
-        "lwjgl-tinyfd.jar",
-        "lwjgl-freetype.jar",
-        "lwjgl-nanovg.jar",
-        "lwjgl-lwjglx.jar",
-        "jsr305.jar",
-    ] {
-        let p = paths.lwjgl3_dir.join(jar_name);
-        if p.is_file() {
-            let s = p.to_string_lossy().to_string();
+    if uses_lwjgl34 {
+        for jar_name in [
+            "lwjgl-3.4.1-merged-modules.jar",
+            "lwjgl.jar",
+            "lwjgl-stb.jar",
+            "lwjgl-openal.jar",
+            "lwjgl-tinyfd.jar",
+            "lwjgl-freetype.jar",
+            "lwjgl-nanovg.jar",
+            "lwjgl-spng.jar",
+            "lwjgl-sdl.jar",
+            "lwjgl-lwjglx.jar",
+        ] {
+            let p = paths.lwjgl34_dir.join(jar_name);
+            if p.is_file() {
+                let s = p.to_string_lossy().to_string();
+                if seen.insert(s.clone()) {
+                    cp_entries.push(s);
+                }
+            }
+        }
+        // Include jsr305.jar from lwjgl3_dir
+        let jsr = paths.lwjgl3_dir.join("jsr305.jar");
+        if jsr.is_file() {
+            let s = jsr.to_string_lossy().to_string();
             if seen.insert(s.clone()) {
                 cp_entries.push(s);
+            }
+        }
+    } else {
+        for jar_name in [
+            "lwjgl-3.3.3-merged-modules.jar",
+            "lwjgl.jar",
+            "lwjgl-stb.jar",
+            "lwjgl-openal.jar",
+            "lwjgl-tinyfd.jar",
+            "lwjgl-freetype.jar",
+            "lwjgl-nanovg.jar",
+            "lwjgl-lwjglx.jar",
+            "jsr305.jar",
+        ] {
+            let p = paths.lwjgl3_dir.join(jar_name);
+            if p.is_file() {
+                let s = p.to_string_lossy().to_string();
+                if seen.insert(s.clone()) {
+                    cp_entries.push(s);
+                }
             }
         }
     }
@@ -955,6 +1010,7 @@ pub async fn prepare_and_build_mobile_launch_spec(
         game_dir: game_dir.to_string_lossy().to_string(),
         required_java_major: java_major,
         java_home_dir,
+        lwjgl_version,
         renderer_backend: effective_renderer,
         renderer_env,
         resolution_scale: res_scale,

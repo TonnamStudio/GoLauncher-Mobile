@@ -51,6 +51,7 @@ object NativeGameBridge {
     external fun nativeLaunchEmbeddedOpenJdk(
         javaHome: String,
         nativeLibDir: String,
+        lwjglNativesDir: String,
         rendererSoPath: String,
         gameDir: String,
         mainClass: String,
@@ -62,25 +63,51 @@ object NativeGameBridge {
 
 object MobileRuntimeManager {
     /**
-     * Extracts bundled Android ARM64 LWJGL 3.3.3 + GLFW EGL Bridge JARs from APK assets
-     * into executable internal storage (`filesDir/components/lwjgl3`) so OpenJDK can load them.
+     * Extracts bundled Android ARM64 LWJGL 3.3.3 & 3.4.1 JARs and isolated ARM64 `.so` natives
+     * into executable internal storage (`filesDir/components/...`) and prepares `resolv.conf`.
      */
     fun unpackBundledComponents(context: Context, execDataDir: String) {
         runCatching {
-            val outDir = File(execDataDir, "components/lwjgl3").apply { mkdirs() }
             File(execDataDir, "MobileGlues").mkdirs()
-            val assetList = context.assets.list("components/lwjgl3") ?: emptyArray()
-            for (name in assetList) {
-                if (!name.endsWith(".jar")) continue
-                val dest = File(outDir, name)
-                context.assets.open("components/lwjgl3/$name").use { input ->
-                    val bytes = input.readBytes()
-                    if (!dest.exists() || dest.length() != bytes.size.toLong()) {
-                        dest.writeBytes(bytes)
+            val resolvFile = File(execDataDir, "resolv.conf")
+            if (!resolvFile.exists()) {
+                resolvFile.writeText("nameserver 8.8.8.8\nnameserver 1.1.1.1\n")
+            }
+
+            val subFolders = listOf(
+                "components/lwjgl3",
+                "components/lwjgl3-natives",
+                "components/lwjgl34",
+                "components/lwjgl34-natives"
+            )
+            for (folder in subFolders) {
+                val outDir = File(execDataDir, folder).apply { mkdirs() }
+                val assetList = context.assets.list(folder) ?: emptyArray()
+                for (name in assetList) {
+                    if (!name.endsWith(".jar") && !name.endsWith(".so")) continue
+                    val dest = File(outDir, name)
+                    context.assets.open("$folder/$name").use { input ->
+                        val bytes = input.readBytes()
+                        if (!dest.exists() || dest.length() != bytes.size.toLong()) {
+                            dest.writeBytes(bytes)
+                        }
+                    }
+                    if (name.endsWith(".so")) {
+                        dest.setReadable(true, false)
+                        dest.setExecutable(true, false)
                     }
                 }
             }
         }
+    }
+
+    fun resolveLwjglNativesDir(execDataDir: String, lwjglVersion: String): String {
+        val folder = if (lwjglVersion.startsWith("3.4")) {
+            "components/lwjgl34-natives"
+        } else {
+            "components/lwjgl3-natives"
+        }
+        return File(execDataDir, folder).apply { mkdirs() }.absolutePath
     }
 
     fun resolveRendererLibraryPath(execDataDir: String, nativeLibDir: String, backend: String): String {

@@ -13,6 +13,7 @@ pub struct LauncherPaths {
     pub runtimes_arm64: PathBuf,
     pub renderers_arm64: PathBuf,
     pub lwjgl3_dir: PathBuf,
+    pub lwjgl34_dir: PathBuf,
     pub mobileglues_dir: PathBuf,
     pub cache_downloads: PathBuf,
     pub gosync_dir: PathBuf,
@@ -38,6 +39,7 @@ impl LauncherPaths {
         let runtimes_arm64 = exec_root.join("runtimes").join("arm64-v8a");
         let renderers_arm64 = exec_root.join("renderers").join("arm64-v8a");
         let lwjgl3_dir = exec_root.join("components").join("lwjgl3");
+        let lwjgl34_dir = exec_root.join("components").join("lwjgl34");
         let mobileglues_dir = exec_root.join("MobileGlues");
         let cache_downloads = root.join("cache").join("downloads");
         let gosync_dir = root.join("gosync");
@@ -52,6 +54,7 @@ impl LauncherPaths {
             &runtimes_arm64,
             &renderers_arm64,
             &lwjgl3_dir,
+            &lwjgl34_dir,
             &mobileglues_dir,
             &cache_downloads,
             &gosync_dir,
@@ -70,6 +73,7 @@ impl LauncherPaths {
             runtimes_arm64,
             renderers_arm64,
             lwjgl3_dir,
+            lwjgl34_dir,
             mobileglues_dir,
             cache_downloads,
             gosync_dir,

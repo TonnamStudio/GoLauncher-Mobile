@@ -47,8 +47,8 @@ enum class InstallationTab(val title: String) {
 
 data class LauncherUiState(
     val isBooting: Boolean = true,
-    val bootStage: String = "Initializing GoLauncher Mobile 1.0.3...",
-    val version: String = "1.0.3",
+    val bootStage: String = "Initializing GoLauncher Mobile 1.0.4...",
+    val version: String = "1.0.4",
     val detectedGpu: String = "Detecting Mobile GPU...",
     val deviceRamMb: Int = 8192,
     val localLanIp: String = "127.0.0.1",
@@ -98,6 +98,8 @@ data class LauncherUiState(
         "[GoLauncherMobile] Isolated ':game' process frees 300-450 MB UI RAM during gameplay."
     ),
     val lastCrash: CrashReportAdvice? = null,
+    val lastCrashLogText: String? = null,
+    val crashModalOpen: Boolean = false,
     val toastMessage: String? = null
 )
 
@@ -138,7 +140,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                 showToast("Core init error: ${err.message}")
             }
 
-            val coreVer = RustCoreBridge.call<String>("get_version").getOrDefault("1.0.3")
+            val coreVer = RustCoreBridge.call<String>("get_version").getOrDefault("1.0.4")
             val settings = RustCoreBridge.call<MobileLauncherSettings>("get_settings")
                 .getOrDefault(MobileLauncherSettings(dataDir = baseDataDir))
             val profiles = RustCoreBridge.call<List<GameProfile>>("list_profiles")
@@ -438,6 +440,17 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                 val specFile = File(ctx.filesDir, "active_launch_spec.json")
                 specFile.writeText(specJson)
 
+                val runtimeLogFile = File(spec.gameDir, "logs/golauncher_runtime.log")
+                val marker = ActiveGameSessionMarker(
+                    profileId = spec.profileId,
+                    profileName = spec.profileName,
+                    logPath = runtimeLogFile.absolutePath,
+                    startedAtMs = System.currentTimeMillis()
+                )
+                File(ctx.filesDir, "active_game_session.json").writeText(
+                    RustCoreBridge.json.encodeToString(ActiveGameSessionMarker.serializer(), marker)
+                )
+
                 val intent = Intent(ctx, MinecraftGameActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     putExtra("LAUNCH_SPEC_PATH", specFile.absolutePath)
@@ -451,6 +464,64 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             }.onFailure { err ->
                 _state.update { it.copy(isBusyTask = false) }
                 showToast("Launch prep failed: ${err.message}")
+            }
+        }
+    }
+
+    fun dismissCrashModal() {
+        _state.update { it.copy(crashModalOpen = false) }
+    }
+
+    fun checkReturnedGameSession() {
+        val ctx = getApplication<Application>()
+        val markerFile = File(ctx.filesDir, "active_game_session.json")
+        if (!markerFile.isFile) return
+
+        val marker = runCatching {
+            RustCoreBridge.json.decodeFromString(
+                ActiveGameSessionMarker.serializer(),
+                markerFile.readText()
+            )
+        }.getOrNull()
+
+        if (marker == null) {
+            markerFile.delete()
+            return
+        }
+        // Ignore if `:game` just started within the last 1.2 seconds
+        if (System.currentTimeMillis() - marker.startedAtMs < 1200L) return
+
+        markerFile.delete()
+        viewModelScope.launch {
+            val runtimeLog = File(marker.logPath)
+            val mcLatestLog = File(runtimeLog.parentFile, "latest.log")
+            val combinedLog = buildString {
+                if (runtimeLog.isFile) {
+                    appendLine("=== GoLauncher Native & JVM Log ===")
+                    appendLine(runtimeLog.readLines().takeLast(90).joinToString("\n"))
+                }
+                if (mcLatestLog.isFile) {
+                    appendLine("\n=== Minecraft latest.log ===")
+                    appendLine(mcLatestLog.readLines().takeLast(60).joinToString("\n"))
+                }
+            }.ifBlank { "The ':game' process exited without writing log output." }
+
+            val advice = RustCoreBridge.call<CrashReportAdvice>(
+                "analyze_crash",
+                buildJsonObject {
+                    put("profileId", marker.profileId)
+                    put("exitCode", 1)
+                    put("logs", combinedLog)
+                }
+            ).getOrNull()
+
+            _state.update {
+                it.copy(
+                    lastCrash = advice,
+                    lastCrashLogText = combinedLog,
+                    crashModalOpen = true,
+                    consoleLines = (it.consoleLines + combinedLog.lines().takeLast(25)).takeLast(120)
+                )
             }
         }
     }

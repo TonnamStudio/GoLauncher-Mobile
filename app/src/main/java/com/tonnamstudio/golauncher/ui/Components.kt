@@ -309,7 +309,13 @@ fun NewInstallationDialog(
     onDismiss: () -> Unit
 ) {
     var name by remember { mutableStateOf("") }
-    var gameVersion by remember { mutableStateOf(mcVersions.firstOrNull()?.id ?: "1.21.4") }
+    var gameVersion by remember {
+        mutableStateOf(
+            mcVersions.firstOrNull { it.id.startsWith("1.21") }?.id
+                ?: mcVersions.firstOrNull()?.id
+                ?: "1.21.4"
+        )
+    }
     var loader by remember { mutableStateOf("fabric") }
     var selectedIcon by remember { mutableStateOf("builtin:golauncher") }
     var memoryMb by remember { mutableIntStateOf(defaultRamMb) }
@@ -791,6 +797,97 @@ fun MobileUpdateModal(
                             if (isBusy) "Downloading..." else "Update Now",
                             fontWeight = FontWeight.ExtraBold
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun GameCrashDiagnosticModal(
+    crash: CrashReportAdvice?,
+    logText: String,
+    onCopied: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    ) {
+        Surface(color = GoDarkBg, modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .safeDrawingPadding()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            crash?.summary ?: "Game Exited Unexpectedly",
+                            color = GoRose,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 17.sp
+                        )
+                        if (!crash?.suggestedAction.isNullOrBlank()) {
+                            Text(
+                                "Tip: ${crash?.suggestedAction}",
+                                color = GoEmerald,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF06080D))
+                        .border(1.dp, GoCardBorder, RoundedCornerShape(12.dp))
+                        .padding(12.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        text = logText,
+                        color = Color(0xFFE2E8F0),
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            clipboard.setText(androidx.compose.ui.text.AnnotatedString(logText))
+                            onCopied()
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f).height(46.dp)
+                    ) {
+                        Text("Copy Full Log", fontWeight = FontWeight.Bold)
+                    }
+                    Button(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f).height(46.dp)
+                    ) {
+                        Text("Close", fontWeight = FontWeight.ExtraBold)
                     }
                 }
             }

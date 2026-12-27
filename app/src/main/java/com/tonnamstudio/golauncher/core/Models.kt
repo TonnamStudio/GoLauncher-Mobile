@@ -177,6 +177,7 @@ data class MobileLaunchSpec(
     val gameDir: String,
     val requiredJavaMajor: Int,
     val javaHomeDir: String,
+    val lwjglVersion: String = "3.3.3",
     val rendererBackend: String,
     val rendererEnv: List<List<String>> = emptyList(),
     val resolutionScale: Int,
@@ -254,4 +255,12 @@ data class JavaRuntimeStatus(
     val installed: Boolean,
     val archiveSizeMb: Int = 28,
     val installDir: String
+)
+
+@Serializable
+data class ActiveGameSessionMarker(
+    val profileId: String,
+    val profileName: String,
+    val logPath: String,
+    val startedAtMs: Long
 )

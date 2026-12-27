@@ -76,6 +76,7 @@ jbyte* g_key_down_buffer = nullptr;
 jbyte* g_mouse_down_buffer = nullptr;
 
 std::string g_native_lib_dir;
+std::string g_lwjgl_natives_dir;
 std::string g_jre_lib_dir;
 std::string g_runtime_log_path;
 std::mutex g_log_mutex;
@@ -177,7 +178,11 @@ jlong JNICALL ndlopen_bugfix(JNIEnv* /*env*/, jclass /*cls*/, jlong filename_ptr
     int mode = static_cast<int>(jmode);
     void* handle = dlopen(filename, mode);
     if (!handle && std::strchr(filename, '/') == nullptr) {
-        if (!g_native_lib_dir.empty()) {
+        if (!g_lwjgl_natives_dir.empty()) {
+            std::string candidate = g_lwjgl_natives_dir + "/" + filename;
+            handle = dlopen(candidate.c_str(), mode);
+        }
+        if (!handle && !g_native_lib_dir.empty()) {
             std::string candidate = g_native_lib_dir + "/" + filename;
             handle = dlopen(candidate.c_str(), mode);
         }
@@ -187,7 +192,8 @@ jlong JNICALL ndlopen_bugfix(JNIEnv* /*env*/, jclass /*cls*/, jlong filename_ptr
         }
     }
     if (!handle) {
-        LOGW("LWJGL ndlopen('%s') failed: %s", filename, dlerror());
+        append_runtime_log(std::string("[GoLauncherLWJGL] ndlopen('") + filename + "') failed: " +
+                           (dlerror() ? dlerror() : "unknown"));
     }
     return reinterpret_cast<jlong>(handle);
 }
@@ -502,6 +508,14 @@ void* stdio_logger_thread(void* /*arg*/) {
     return nullptr;
 }
 
+void flush_logs_on_process_exit() {
+    std::fflush(stdout);
+    std::fflush(stderr);
+    // Give the background pipe reader thread 180ms to write any final Java stack trace to disk
+    usleep(180000);
+    append_runtime_log("[GoLauncherEngine] Native ':game' process exiting (atexit flush complete).");
+}
+
 void start_stdio_logger() {
     if (g_stdio_redirected.exchange(true)) return;
     setvbuf(stdout, nullptr, _IONBF, 0);
@@ -513,6 +527,7 @@ void start_stdio_logger() {
         pthread_create(&tid, nullptr, stdio_logger_thread, nullptr);
         pthread_detach(tid);
     }
+    std::atexit(&flush_logs_on_process_exit);
 }
 
 void collect_so_files_recursive(const std::string& dir_path, std::vector<std::string>& out) {
@@ -1121,6 +1136,7 @@ Java_com_tonnamstudio_golauncher_engine_NativeGameBridge_nativeLaunchEmbeddedOpe
     jclass /*clazz*/,
     jstring java_home_j,
     jstring native_lib_dir_j,
+    jstring lwjgl_natives_dir_j,
     jstring renderer_so_path_j,
     jstring game_dir_j,
     jstring main_class_j,
@@ -1138,12 +1154,14 @@ Java_com_tonnamstudio_golauncher_engine_NativeGameBridge_nativeLaunchEmbeddedOpe
 
     const std::string java_home = get_jstr(java_home_j);
     const std::string native_lib_dir = get_jstr(native_lib_dir_j);
+    const std::string lwjgl_natives_dir = get_jstr(lwjgl_natives_dir_j);
     const std::string renderer_so = get_jstr(renderer_so_path_j);
     const std::string game_dir = get_jstr(game_dir_j);
     const std::string main_class = get_jstr(main_class_j);
     const std::string log_path = get_jstr(log_file_j);
 
     g_native_lib_dir = native_lib_dir;
+    g_lwjgl_natives_dir = lwjgl_natives_dir;
     {
         std::lock_guard<std::mutex> lock(g_log_mutex);
         g_runtime_log_path = log_path;
@@ -1159,51 +1177,39 @@ Java_com_tonnamstudio_golauncher_engine_NativeGameBridge_nativeLaunchEmbeddedOpe
     }
     g_jre_lib_dir = jre_lib;
 
-    const std::string ld_path = jre_lib + "/server:" + jre_lib + "/jli:" + jre_lib + ":" +
-                                native_lib_dir + ":/system/lib64:/vendor/lib64";
-    setenv("LD_LIBRARY_PATH", ld_path.c_str(), 1);
+    // CRITICAL:
+    // 1. `getenv("LD_LIBRARY_PATH")` MUST NOT include `/server`, otherwise OpenJDK's `libjli.so`
+    //    (`RequiresSetenv`) attempts `execve("/proc/self/exe")` which SELinux blocks -> `exit(1)`!
+    // 2. Bionic's internal `__loader_android_update_LD_LIBRARY_PATH` MUST include `/server` first
+    //    so `libverify.so` / `libjava.so` / `libjimage.so` resolve `DT_NEEDED: libjvm.so` on Android 10–15!
+    const std::string env_ld_path = jre_lib + "/jli:" + jre_lib + ":" +
+                                    lwjgl_natives_dir + ":" + native_lib_dir +
+                                    ":/system/lib64:/vendor/lib64:/vendor/lib64/hw";
+    const std::string bionic_ld_path = jre_lib + "/server:" + env_ld_path;
+
+    setenv("LD_LIBRARY_PATH", env_ld_path.c_str(), 1);
     setenv("POJAV_NATIVEDIR", native_lib_dir.c_str(), 1);
 
-    // Update Android Bionic internal linker search path when permitted
     using update_ld_t = void (*)(const char*);
-    if (auto fn = reinterpret_cast<update_ld_t>(dlsym(RTLD_DEFAULT, "android_update_LD_LIBRARY_PATH"))) {
-        fn(ld_path.c_str());
+    void* libdl_h = dlopen("libdl.so", RTLD_LAZY);
+    void* update_sym = libdl_h ? dlsym(libdl_h, "android_update_LD_LIBRARY_PATH") : nullptr;
+    if (!update_sym && libdl_h) {
+        update_sym = dlsym(libdl_h, "__loader_android_update_LD_LIBRARY_PATH");
+    }
+    if (!update_sym) {
+        update_sym = dlsym(RTLD_DEFAULT, "__loader_android_update_LD_LIBRARY_PATH");
+    }
+    if (update_sym) {
+        reinterpret_cast<update_ld_t>(update_sym)(bionic_ld_path.c_str());
+        append_runtime_log("[GoLauncherEngine] Updated Android Bionic linker LD_LIBRARY_PATH.");
+    } else {
+        append_runtime_log("[GoLauncherEngine] Note: Bionic LD_LIBRARY_PATH symbol unavailable; relying on ordered RTLD_GLOBAL preload.");
     }
 
     // 1. Pre-register libpojavexec.so globally so OpenJDK & Android ART share this single instance
     dlopen((native_lib_dir + "/libpojavexec.so").c_str(), RTLD_NOW | RTLD_GLOBAL);
 
-    // 2. Preload selected graphics renderer (MobileGlues or HolyGL4ES)
-    if (!renderer_so.empty()) {
-        void* gl_h = dlopen(renderer_so.c_str(), RTLD_NOW | RTLD_GLOBAL);
-        if (gl_h) {
-            append_runtime_log("[GoLauncherEngine] Loaded graphics renderer: " + renderer_so);
-        } else {
-            append_runtime_log(std::string("[GoLauncherEngine] Renderer dlopen note: ") +
-                               (dlerror() ? dlerror() : "unknown"));
-        }
-    }
-
-    // 3. Preload bundled Android ARM64 LWJGL3, OpenAL-Soft, and JNA libraries
-    const std::vector<const char*> app_native_libs = {
-        "libopenal.so",
-        "libjnidispatch.so",
-        "liblwjgl_freetype.so",
-        "liblwjgl.so",
-        "liblwjgl_opengl.so",
-        "liblwjgl_stb.so",
-        "liblwjgl_tinyfd.so",
-        "liblwjgl_nanovg.so",
-        "liblwjgl_vma.so"
-    };
-    for (const char* so_name : app_native_libs) {
-        std::string full = native_lib_dir + "/" + so_name;
-        if (access(full.c_str(), R_OK) == 0) {
-            dlopen(full.c_str(), RTLD_LAZY | RTLD_GLOBAL);
-        }
-    }
-
-    // 4. Preload ARM64 OpenJDK core shared libraries in strict dependency order for Bionic
+    // 2. Preload ARM64 OpenJDK core shared libraries FIRST (before LWJGL so JRE's libfreetype.so SONAME binds cleanly!)
     void* jli_handle = nullptr;
     for (const auto& cand : {jre_lib + "/libjli.so", jre_lib + "/jli/libjli.so"}) {
         if (access(cand.c_str(), R_OK) == 0) {
@@ -1245,7 +1251,11 @@ Java_com_tonnamstudio_golauncher_engine_NativeGameBridge_nativeLaunchEmbeddedOpe
     for (const char* name : ordered_jre_libs) {
         std::string p = jre_lib + "/" + name;
         if (access(p.c_str(), R_OK) == 0) {
-            dlopen(p.c_str(), RTLD_LAZY | RTLD_GLOBAL);
+            if (!dlopen(p.c_str(), RTLD_LAZY | RTLD_GLOBAL)) {
+                const char* err = dlerror();
+                append_runtime_log(std::string("[GoLauncherEngine] Warn dlopen ") + name + ": " +
+                                   (err ? err : "unknown"));
+            }
         }
     }
 
@@ -1261,6 +1271,31 @@ Java_com_tonnamstudio_golauncher_engine_NativeGameBridge_nativeLaunchEmbeddedOpe
             continue;
         }
         dlopen(so_path.c_str(), RTLD_LAZY | RTLD_GLOBAL);
+    }
+
+    // 3. Preload selected graphics renderer (MobileGlues or HolyGL4ES) & OpenAL-Soft / JNA
+    if (!renderer_so.empty()) {
+        void* gl_h = dlopen(renderer_so.c_str(), RTLD_NOW | RTLD_GLOBAL);
+        if (gl_h) {
+            append_runtime_log("[GoLauncherEngine] Loaded graphics renderer: " + renderer_so);
+        } else {
+            append_runtime_log(std::string("[GoLauncherEngine] Renderer dlopen note: ") +
+                               (dlerror() ? dlerror() : "unknown"));
+        }
+    }
+    for (const char* so_name : {"libopenal.so", "libjnidispatch.so"}) {
+        std::string full = native_lib_dir + "/" + so_name;
+        if (access(full.c_str(), R_OK) == 0) {
+            dlopen(full.c_str(), RTLD_LAZY | RTLD_GLOBAL);
+        }
+    }
+    // Preload LWJGL core .so libraries EXCEPT libfreetype.so (which LWJGL loads locally via -Dorg.lwjgl.freetype.libname)
+    for (const char* lw_so : {"liblwjgl.so", "liblwjgl_opengl.so", "liblwjgl_stb.so",
+                              "liblwjgl_tinyfd.so", "liblwjgl_nanovg.so", "liblwjgl_spng.so", "liblwjgl_vma.so"}) {
+        std::string full = lwjgl_natives_dir + "/" + lw_so;
+        if (access(full.c_str(), R_OK) == 0) {
+            dlopen(full.c_str(), RTLD_LAZY | RTLD_GLOBAL);
+        }
     }
 
     if (!jli_handle) {
@@ -1305,15 +1340,12 @@ Java_com_tonnamstudio_golauncher_engine_NativeGameBridge_nativeLaunchEmbeddedOpe
     }
     argv.push_back(nullptr);
 
-    // Clear Android signal handlers right before JLI_Launch so OpenJDK HotSpot installs
-    // its implicit-null-check & safepoint SIGSEGV handler cleanly without libsigchain conflict!
-    struct sigaction clean_sa{};
-    std::memset(&clean_sa, 0, sizeof(clean_sa));
-    for (int sigid = SIGHUP; sigid < NSIG; ++sigid) {
-        if (sigid == SIGKILL || sigid == SIGSTOP) continue;
-        clean_sa.sa_handler = (sigid == SIGSEGV) ? SIG_IGN : SIG_DFL;
-        sigaction(sigid, &clean_sa, nullptr);
-    }
+    // Safe 64-bit Android Bionic signal preparation: NEVER touch reserved RT signals >= 32!
+    struct sigaction ign_sa{};
+    std::memset(&ign_sa, 0, sizeof(ign_sa));
+    ign_sa.sa_handler = SIG_IGN;
+    sigaction(SIGPIPE, &ign_sa, nullptr);
+    sigaction(SIGSEGV, &ign_sa, nullptr);
 
     append_runtime_log("[GoLauncherEngine] Invoking JLI_Launch for " + main_class +
                        " (argc=" + std::to_string(arg_strings.size()) + ")...");

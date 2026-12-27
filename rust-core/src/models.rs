@@ -287,6 +287,7 @@ pub struct MobileLaunchSpec {
     pub game_dir: String,
     pub required_java_major: u32,
     pub java_home_dir: String,
+    pub lwjgl_version: String,
     pub renderer_backend: String,
     pub renderer_env: Vec<(String, String)>,
     pub resolution_scale: u32,
