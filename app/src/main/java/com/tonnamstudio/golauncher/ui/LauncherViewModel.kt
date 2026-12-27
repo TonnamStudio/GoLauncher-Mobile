@@ -48,8 +48,8 @@ enum class InstallationTab(val title: String) {
 
 data class LauncherUiState(
     val isBooting: Boolean = true,
-    val bootStage: String = "Initializing GoLauncher Mobile 1.0.10...",
-    val version: String = "1.0.10",
+    val bootStage: String = "Initializing GoLauncher Mobile 1.0.11...",
+    val version: String = "1.0.11",
     val detectedGpu: String = "Detecting Mobile GPU...",
     val deviceRamMb: Int = 8192,
     val localLanIp: String = "127.0.0.1",
@@ -504,26 +504,58 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val runtimeLog = File(marker.logPath)
             val mcLatestLog = File(runtimeLog.parentFile, "latest.log")
-            val crashReportsDir = File(runtimeLog.parentFile?.parentFile, "crash-reports")
+            val instanceDir = runtimeLog.parentFile?.parentFile
+            val crashReportsDir = File(instanceDir, "crash-reports")
             val newestCrashReport = crashReportsDir
                 .takeIf { it.isDirectory }
                 ?.listFiles { f -> f.isFile && f.name.startsWith("crash-") && f.name.endsWith(".txt") }
                 ?.filter { it.lastModified() >= marker.startedAtMs - 5_000L }
                 ?.maxByOrNull { it.lastModified() }
+            val newestHsErr = instanceDir
+                ?.takeIf { it.isDirectory }
+                ?.listFiles { f -> f.isFile && f.name.startsWith("hs_err_pid") && f.name.endsWith(".log") }
+                ?.filter { it.lastModified() >= marker.startedAtMs - 5_000L }
+                ?.maxByOrNull { it.lastModified() }
+
+            val runtimeTail = if (runtimeLog.isFile) runtimeLog.readLines().takeLast(90).joinToString("\n") else ""
+            val latestTail = if (mcLatestLog.isFile) mcLatestLog.readLines().takeLast(60).joinToString("\n") else ""
+
+            // Detect clean Minecraft "Quit Game" exit so we NEVER falsely pop up the Crash Modal!
+            val cleanMinecraftStop = newestCrashReport == null &&
+                newestHsErr == null &&
+                (latestTail.contains("Stopping!") || runtimeTail.contains("Stopping!")) &&
+                !runtimeTail.contains("#@!@# Game crashed!") &&
+                !latestTail.contains("#@!@# Game crashed!") &&
+                !runtimeTail.contains("Incompatible mods found!") &&
+                !runtimeTail.contains("SIGSEGV")
+
+            if (cleanMinecraftStop) {
+                _state.update {
+                    it.copy(
+                        consoleLines = (it.consoleLines + "[GoLauncherMobile] ${marker.profileName} exited cleanly.").takeLast(120)
+                    )
+                }
+                return@launch
+            }
 
             val combinedLog = buildString {
+                if (newestHsErr != null) {
+                    appendLine("=== HotSpot Native Crash (${newestHsErr.name}) ===")
+                    appendLine(newestHsErr.readLines().take(65).joinToString("\n"))
+                    appendLine()
+                }
                 if (newestCrashReport != null) {
                     appendLine("=== Minecraft Crash Report (${newestCrashReport.name}) ===")
                     appendLine(newestCrashReport.readLines().take(90).joinToString("\n"))
                     appendLine()
                 }
-                if (runtimeLog.isFile) {
+                if (runtimeTail.isNotBlank()) {
                     appendLine("=== GoLauncher Native & JVM Log ===")
-                    appendLine(runtimeLog.readLines().takeLast(90).joinToString("\n"))
+                    appendLine(runtimeTail)
                 }
-                if (mcLatestLog.isFile) {
+                if (latestTail.isNotBlank()) {
                     appendLine("\n=== Minecraft latest.log ===")
-                    appendLine(mcLatestLog.readLines().takeLast(60).joinToString("\n"))
+                    appendLine(latestTail)
                 }
             }.ifBlank { "The ':game' process exited without writing log output." }
 

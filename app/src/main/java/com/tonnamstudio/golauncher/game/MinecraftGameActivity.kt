@@ -7,12 +7,18 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Build
 import android.os.Bundle
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -63,7 +69,9 @@ object GlfwKeys {
     const val KEY_A = 65
     const val KEY_D = 68
     const val KEY_ESCAPE = 256
+    const val KEY_ENTER = 257
     const val KEY_TAB = 258
+    const val KEY_BACKSPACE = 259
     const val KEY_F3 = 292
     const val KEY_F5 = 294
     const val KEY_LEFT_SHIFT = 340
@@ -170,6 +178,7 @@ class MinecraftGameActivity : ComponentActivity(), SensorEventListener {
                     onExitGame = {
                         runCatching { sessionMarkerFile.delete() }
                         finish()
+                        android.os.Process.killProcess(android.os.Process.myPid())
                     }
                 )
             }
@@ -228,6 +237,9 @@ class MinecraftGameActivity : ComponentActivity(), SensorEventListener {
         KeyEvent.KEYCODE_A, KeyEvent.KEYCODE_DPAD_LEFT -> GlfwKeys.KEY_A
         KeyEvent.KEYCODE_D, KeyEvent.KEYCODE_DPAD_RIGHT -> GlfwKeys.KEY_D
         KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_BUTTON_A -> GlfwKeys.KEY_SPACE
+        KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> GlfwKeys.KEY_ENTER
+        KeyEvent.KEYCODE_DEL -> GlfwKeys.KEY_BACKSPACE
+        KeyEvent.KEYCODE_TAB -> GlfwKeys.KEY_TAB
         KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_BUTTON_B -> GlfwKeys.KEY_LEFT_SHIFT
         KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_BUTTON_THUMBL -> GlfwKeys.KEY_LEFT_CONTROL
         KeyEvent.KEYCODE_E, KeyEvent.KEYCODE_BUTTON_Y -> GlfwKeys.KEY_E
@@ -269,7 +281,17 @@ private fun IsolatedGameScreen(
     var pinnedCores by remember { mutableIntStateOf(0) }
     var jvmExitCode by remember { mutableStateOf<Int?>(null) }
     var logLines by remember { mutableStateOf(listOf<String>()) }
+    var keyboardEditRef by remember { mutableStateOf<EditText?>(null) }
     val resFactor = remember(spec.resolutionScale) { spec.resolutionScale.coerceIn(50, 100) / 100f }
+
+    fun toggleSoftKeyboard() {
+        val edit = keyboardEditRef ?: return
+        edit.post {
+            edit.requestFocus()
+            val imm = edit.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.showSoftInput(edit, InputMethodManager.SHOW_FORCED)
+        }
+    }
 
     // Only read log file when diagnostic overlay is actually open (zero background I/O during gameplay!)
     LaunchedEffect(showLogOverlay, jvmExitCode) {
@@ -367,6 +389,82 @@ private fun IsolatedGameScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+        // Hidden Android IME Keyboard Bridge (forwards soft keyboard text, Enter & Backspace directly to GLFW!)
+        AndroidView(
+            factory = { ctx ->
+                var updating = false
+                EditText(ctx).apply {
+                    isFocusable = true
+                    isFocusableInTouchMode = true
+                    inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                    imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_ACTION_DONE
+                    setText(" ")
+                    setSelection(1)
+                    alpha = 0f
+
+                    setOnEditorActionListener { _, actionId, _ ->
+                        if (actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_GO) {
+                            tapKey(GlfwKeys.KEY_ENTER)
+                            val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                            imm?.hideSoftInputFromWindow(windowToken, 0)
+                            true
+                        } else {
+                            false
+                        }
+                    }
+
+                    setOnKeyListener { _, keyCode, event ->
+                        if (event?.action == KeyEvent.ACTION_DOWN) {
+                            when (keyCode) {
+                                KeyEvent.KEYCODE_DEL -> {
+                                    tapKey(GlfwKeys.KEY_BACKSPACE)
+                                    return@setOnKeyListener true
+                                }
+                                KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                                    tapKey(GlfwKeys.KEY_ENTER)
+                                    val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                                    imm?.hideSoftInputFromWindow(windowToken, 0)
+                                    return@setOnKeyListener true
+                                }
+                            }
+                        }
+                        false
+                    }
+
+                    addTextChangedListener(object : TextWatcher {
+                        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                        override fun afterTextChanged(s: Editable?) {
+                            if (updating || s == null) return
+                            updating = true
+                            val str = s.toString()
+                            if (str.isEmpty()) {
+                                // User pressed backspace on our sentinel space
+                                tapKey(GlfwKeys.KEY_BACKSPACE)
+                            } else {
+                                val typed = if (str.startsWith(" ")) str.substring(1) else str
+                                var i = 0
+                                while (i < typed.length) {
+                                    val cp = Character.codePointAt(typed, i)
+                                    if (cp == '\n'.code) {
+                                        tapKey(GlfwKeys.KEY_ENTER)
+                                    } else {
+                                        NativeGameBridge.nativePushChar(cp)
+                                    }
+                                    i += Character.charCount(cp)
+                                }
+                            }
+                            s.replace(0, s.length, " ")
+                            setSelection(1)
+                            updating = false
+                        }
+                    })
+                    keyboardEditRef = this
+                }
+            },
+            modifier = Modifier.size(1.dp)
+        )
+
         // Zero-Copy EGL ANativeWindow SurfaceView + Smart Menu Tap / 3D Camera Look Input!
         AndroidView(
             factory = { ctx ->
@@ -467,6 +565,13 @@ private fun IsolatedGameScreen(
                 )
             }
             TextButton(
+                onClick = { toggleSoftKeyboard() },
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                modifier = Modifier.height(22.dp)
+            ) {
+                Text("KB", fontSize = 10.sp, color = Color(0xFF38BDF8), fontWeight = FontWeight.ExtraBold)
+            }
+            TextButton(
                 onClick = { hudVisible = !hudVisible },
                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                 modifier = Modifier.height(22.dp)
@@ -498,9 +603,13 @@ private fun IsolatedGameScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     HudTapKey("ESC", hudScale) { tapKey(GlfwKeys.KEY_ESCAPE) }
+                    HudTapKey("KB", hudScale) { toggleSoftKeyboard() }
                     HudTapKey("F3", hudScale) { tapKey(GlfwKeys.KEY_F3) }
                     HudTapKey("F5", hudScale) { tapKey(GlfwKeys.KEY_F5) }
-                    HudTapKey("CHAT", hudScale) { tapKey(GlfwKeys.KEY_T) }
+                    HudTapKey("CHAT", hudScale) {
+                        tapKey(GlfwKeys.KEY_T)
+                        toggleSoftKeyboard()
+                    }
                     HudTapKey("TAB", hudScale) { tapKey(GlfwKeys.KEY_TAB) }
                     HudTapKey("DROP", hudScale) { tapKey(GlfwKeys.KEY_Q) }
                 }
@@ -575,8 +684,8 @@ private fun IsolatedGameScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        HudHoldMouseButton("ATK / MINE", GlfwKeys.MOUSE_LEFT, hudScale)
-                        HudHoldMouseButton("USE / PLACE", GlfwKeys.MOUSE_RIGHT, hudScale)
+                        HudHoldMouseButton("ATK / MINE", GlfwKeys.MOUSE_LEFT, hudScale, onPointerDelta)
+                        HudHoldMouseButton("USE / PLACE", GlfwKeys.MOUSE_RIGHT, hudScale, onPointerDelta)
                     }
                     HudHoldKey("JUMP", hudScale, 74) { pressed ->
                         NativeGameBridge.nativePushKey(GlfwKeys.KEY_SPACE, pressed)
@@ -719,7 +828,12 @@ private fun HudHoldKey(label: String, scale: Float, baseSizeDp: Int, onHoldChang
 }
 
 @Composable
-private fun HudHoldMouseButton(label: String, button: Int, scale: Float) {
+private fun HudHoldMouseButton(
+    label: String,
+    button: Int,
+    scale: Float,
+    onPointerDelta: (Float, Float) -> Unit
+) {
     var held by remember { mutableStateOf(false) }
     Box(
         contentAlignment = Alignment.Center,
@@ -730,14 +844,26 @@ private fun HudHoldMouseButton(label: String, button: Int, scale: Float) {
             .background(if (held) Color(0xBB06B6D4) else Color(0xAA111827))
             .border(1.dp, if (held) Color(0xFF67E8F9) else Color(0x55475569), CircleShape)
             .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val anyPressed = event.changes.any { it.pressed }
-                        if (anyPressed != held) {
-                            held = anyPressed
-                            NativeGameBridge.nativePushMouseButton(button, anyPressed)
-                        }
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    held = true
+                    NativeGameBridge.nativePushMouseButton(button, true)
+                    try {
+                        do {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                                ?: event.changes.firstOrNull()
+                            if (change != null && change.pressed) {
+                                val delta = change.positionChange()
+                                if (NativeGameBridge.nativeIsCursorGrabbed() && (delta.x != 0f || delta.y != 0f)) {
+                                    onPointerDelta(delta.x * 1.35f, delta.y * 1.35f)
+                                }
+                                change.consume()
+                            }
+                        } while (event.changes.any { it.pressed })
+                    } finally {
+                        held = false
+                        NativeGameBridge.nativePushMouseButton(button, false)
                     }
                 }
             }
