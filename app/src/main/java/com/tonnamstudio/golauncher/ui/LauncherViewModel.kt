@@ -938,11 +938,13 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
     // 1-Click GitHub `.apk` Self-Updater!
     fun loadGoogleDriveStatus() {
         viewModelScope.launch {
-            RustCoreBridge.call<GoogleDriveStatus>("google_drive_get_status").onSuccess { status ->
-                _state.update { it.copy(googleDriveStatus = status, cloudError = status.authError) }
-                if (status.connected) {
-                    refreshCloudInstallations(silent = true)
-                }
+            // Also finish any pending Google OAuth code now that GoLauncher is in the foreground!
+            val status = RustCoreBridge.call<GoogleDriveStatus>("google_drive_finish_pending_auth").getOrNull()
+                ?: RustCoreBridge.call<GoogleDriveStatus>("google_drive_get_status").getOrNull()
+                ?: return@launch
+            _state.update { it.copy(googleDriveStatus = status, cloudError = status.authError) }
+            if (status.connected) {
+                refreshCloudInstallations(silent = true)
             }
         }
     }
@@ -963,10 +965,11 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                     return@launch
                 }
 
-                // Poll localhost OAuth completion while user completes sign-in in Chrome
+                // Poll and exchange pending OAuth code once GoLauncher returns to foreground!
                 for (attempt in 0 until 150) {
                     delay(1200)
-                    val st = RustCoreBridge.call<GoogleDriveStatus>("google_drive_get_status").getOrNull()
+                    val st = RustCoreBridge.call<GoogleDriveStatus>("google_drive_finish_pending_auth").getOrNull()
+                        ?: RustCoreBridge.call<GoogleDriveStatus>("google_drive_get_status").getOrNull()
                     if (st != null && st.connected) {
                         _state.update {
                             it.copy(

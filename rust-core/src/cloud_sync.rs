@@ -126,6 +126,9 @@ pub async fn start_google_drive_oauth_session(
     }
 
     let _ = db.set_raw_setting("google_auth_error", "");
+    let _ = db.set_raw_setting("google_pending_code", "");
+    let _ = db.set_raw_setting("google_pending_redirect", "");
+    let _ = db.set_raw_setting("google_pending_verifier", "");
 
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let port = listener.local_addr()?.port();
@@ -143,34 +146,29 @@ pub async fn start_google_drive_oauth_session(
         urlencoding::encode(&challenge),
     );
 
-    // Spawn background loopback receiver so Android Chrome can redirect cleanly while GoLauncher waits!
+    // Spawn background loopback receiver: saves auth code locally so token exchange runs in FOREGROUND
+    // (avoids Android 13-15 Samsung One UI background outbound network restriction!).
+    let _ = http;
     rt.spawn(async move {
-        let res = complete_google_oauth_loopback(
+        let res = receive_google_oauth_code_loopback(
             listener,
             &db,
-            &http,
-            client_id,
-            client_secret,
             redirect_uri,
             verifier,
             state_token,
         )
         .await;
         if let Err(err) = res {
-            let _ = db.set_raw_setting("google_auth_error", &err.to_string());
+            let _ = db.set_raw_setting("google_auth_error", &format!("{err:#}"));
         }
     });
 
     Ok(auth_url)
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn complete_google_oauth_loopback(
+async fn receive_google_oauth_code_loopback(
     listener: TcpListener,
     db: &Database,
-    http: &reqwest::Client,
-    client_id: String,
-    client_secret: String,
     redirect_uri: String,
     verifier: String,
     state_token: String,
@@ -208,7 +206,7 @@ async fn complete_google_oauth_loopback(
     let html_body = if oauth_error.is_some() || auth_code.is_none() {
         "<html><meta name='viewport' content='width=device-width,initial-scale=1'><body style='background:#0b0f17;color:#f8fafc;font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;padding:20px;text-align:center'><div><h2>Sign-In Cancelled</h2><p>Return to GoLauncher Mobile.</p></div></body></html>"
     } else {
-        "<html><meta name='viewport' content='width=device-width,initial-scale=1'><body style='background:#0b0f17;color:#f8fafc;font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;padding:20px;text-align:center'><div><h2 style='color:#34d399'>Google Drive Connected!</h2><p>You can close this tab and return to GoLauncher Mobile.</p></div></body></html>"
+        "<html><meta name='viewport' content='width=device-width,initial-scale=1'><body style='background:#0b0f17;color:#f8fafc;font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;padding:20px;text-align:center'><div><h2 style='color:#34d399'>Google Account Approved!</h2><p>Switch back to GoLauncher Mobile to finish connecting.</p></div></body></html>"
     };
     let http_resp = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -226,6 +224,34 @@ async fn complete_google_oauth_loopback(
         anyhow::bail!("OAuth state mismatch; please try again");
     }
 
+    db.set_raw_setting("google_pending_redirect", &redirect_uri)?;
+    db.set_raw_setting("google_pending_verifier", &verifier)?;
+    db.set_raw_setting("google_pending_code", &code)?;
+    Ok(())
+}
+
+/// Exchanges any pending Google OAuth authorization code while GoLauncher Mobile is in the foreground!
+pub async fn finish_pending_google_auth(
+    db: &Database,
+    http: &reqwest::Client,
+) -> anyhow::Result<GoogleDriveStatus> {
+    let code = db
+        .get_raw_setting("google_pending_code")
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    if code.is_empty() {
+        return Ok(get_google_drive_status(db));
+    }
+
+    let redirect_uri = db
+        .get_raw_setting("google_pending_redirect")
+        .unwrap_or_default();
+    let verifier = db
+        .get_raw_setting("google_pending_verifier")
+        .unwrap_or_default();
+    let (client_id, client_secret) = resolve_google_oauth_credentials(db);
+
     let mut form: Vec<(&str, String)> = vec![
         ("grant_type", "authorization_code".to_string()),
         ("code", code),
@@ -237,20 +263,28 @@ async fn complete_google_oauth_loopback(
         form.push(("client_secret", client_secret));
     }
 
-    let token_resp: Value = http
-        .post(GOOGLE_TOKEN_ENDPOINT)
-        .form(&form)
-        .send()
-        .await?
-        .json()
-        .await?;
+    let resp = match http.post(GOOGLE_TOKEN_ENDPOINT).form(&form).send().await {
+        Ok(r) => r,
+        Err(e) => {
+            // Keep pending code intact so next poll when app returns to foreground retries cleanly!
+            anyhow::bail!("Waiting for network ({e:#})");
+        }
+    };
 
+    // Clear pending code once Google server actually received it
+    let _ = db.set_raw_setting("google_pending_code", "");
+    let _ = db.set_raw_setting("google_pending_redirect", "");
+    let _ = db.set_raw_setting("google_pending_verifier", "");
+
+    let token_resp: Value = resp.json().await?;
     if let Some(err) = token_resp.get("error").and_then(|v| v.as_str()) {
         let desc = token_resp
             .get("error_description")
             .and_then(|v| v.as_str())
             .unwrap_or(err);
-        anyhow::bail!("Google token exchange failed: {desc}");
+        let msg = format!("Google token exchange failed: {desc}");
+        let _ = db.set_raw_setting("google_auth_error", &msg);
+        anyhow::bail!("{msg}");
     }
 
     let access_token = token_resp
@@ -298,7 +332,7 @@ async fn complete_google_oauth_loopback(
     db.set_raw_setting("google_name", name)?;
     db.set_raw_setting("google_avatar_url", picture)?;
     db.set_raw_setting("google_auth_error", "")?;
-    Ok(())
+    Ok(get_google_drive_status(db))
 }
 
 async fn parse_google_json_or_err(resp: reqwest::Response) -> anyhow::Result<Value> {

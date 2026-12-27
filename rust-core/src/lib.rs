@@ -781,6 +781,14 @@ fn dispatch_inner(core: &CoreEngine, method: &str, args: &Value) -> anyhow::Resu
         // Google Drive Cloud Sync (100% compatible with GoLauncher PC!)
         "google_drive_get_status" => Ok(ok_json(cloud_sync::get_google_drive_status(&core.db))),
 
+        "google_drive_finish_pending_auth" => {
+            let st = core.rt.block_on(cloud_sync::finish_pending_google_auth(
+                &core.db,
+                &core.http,
+            ))?;
+            Ok(ok_json(st))
+        }
+
         "google_drive_start_auth" => {
             let db_arc = Arc::clone(&core.db);
             let http = core.http.clone();
