@@ -120,7 +120,7 @@ pub async fn start_google_drive_oauth_session(
     db: Arc<Database>,
     http: reqwest::Client,
 ) -> anyhow::Result<String> {
-    let (client_id, client_secret) = resolve_google_oauth_credentials(&db);
+    let (client_id, _client_secret) = resolve_google_oauth_credentials(&db);
     if client_id.is_empty() {
         anyhow::bail!("Google OAuth Client ID is not configured in this build.");
     }
