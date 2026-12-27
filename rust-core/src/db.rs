@@ -88,11 +88,11 @@ impl Database {
     fn ensure_defaults(&self, data_dir_str: &str) -> anyhow::Result<()> {
         let conn = self.conn.lock().unwrap();
         let defaults = [
-            ("default_memory_mb", "3072"),
+            ("default_memory_mb", "2560"),
             ("max_concurrent_downloads", "48"),
             ("default_renderer", "auto"),
             ("default_resolution_scale", "85"),
-            ("kill_launcher_on_boot", "true"),
+            ("kill_launcher_on_boot", "false"),
             ("pin_performance_cores", "true"),
             ("sustained_performance_mode", "true"),
             ("gyro_aim_enabled", "false"),
@@ -102,7 +102,7 @@ impl Database {
             ("auto_install_dependencies", "true"),
             (
                 "custom_jvm_args",
-                "-XX:+UnlockExperimentalVMOptions -XX:+AlwaysPreTouch -XX:+DisableExplicitGC -Dfml.earlyprogresswindow=false",
+                "-XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC -Dfml.earlyprogresswindow=false",
             ),
             ("gosync_device_name", "GoLauncher-Android"),
             ("gosync_lan_port", "25588"),
@@ -114,6 +114,27 @@ impl Database {
                 "INSERT OR IGNORE INTO settings (key, value) VALUES (?1, ?2)",
                 params![k, v],
             )?;
+        }
+
+        // One-time migration for v1.0.3+: disable abrupt launcher-process kill and strip unsafe AlwaysPreTouch
+        let migrated: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM settings WHERE key = 'v103_safe_boot_migrated'",
+            [],
+            |r| r.get(0),
+        )?;
+        if migrated == 0 {
+            let _ = conn.execute(
+                "UPDATE settings SET value = 'false' WHERE key = 'kill_launcher_on_boot'",
+                [],
+            );
+            let _ = conn.execute(
+                "UPDATE settings SET value = '-XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC -Dfml.earlyprogresswindow=false' WHERE key = 'custom_jvm_args' AND value LIKE '%AlwaysPreTouch%'",
+                [],
+            );
+            let _ = conn.execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES ('v103_safe_boot_migrated', '1')",
+                [],
+            );
         }
 
         let account_count: i64 =

@@ -17,7 +17,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -31,6 +32,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -40,15 +42,16 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.tonnamstudio.golauncher.core.MobileLaunchSpec
-import com.tonnamstudio.golauncher.core.RustCoreBridge
 import com.tonnamstudio.golauncher.engine.MobileRuntimeManager
 import com.tonnamstudio.golauncher.engine.NativeGameBridge
 import com.tonnamstudio.golauncher.ui.GoLauncherTheme
 import kotlinx.coroutines.delay
+import kotlinx.serialization.json.Json
 import java.io.File
 import kotlin.concurrent.thread
+import kotlin.math.abs
 
-// Standard GLFW Keycodes forwarded directly into the lock-free C++ ring buffer
+// Standard GLFW Keycodes forwarded directly into libpojavexec's render-thread pump
 object GlfwKeys {
     const val KEY_SPACE = 32
     const val KEY_1 = 49
@@ -69,6 +72,11 @@ object GlfwKeys {
     const val MOUSE_RIGHT = 1
 }
 
+private val gameSpecJsonParser = Json {
+    ignoreUnknownKeys = true
+    isLenient = true
+}
+
 class MinecraftGameActivity : ComponentActivity(), SensorEventListener {
 
     private var sensorManager: SensorManager? = null
@@ -79,7 +87,7 @@ class MinecraftGameActivity : ComponentActivity(), SensorEventListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Immersive fullscreen + keep screen awake + high refresh rate
+        // Immersive fullscreen + keep screen awake + display cutout support
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             window.attributes = window.attributes.apply {
@@ -94,17 +102,27 @@ class MinecraftGameActivity : ComponentActivity(), SensorEventListener {
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
 
-        val specJson = intent.getStringExtra("LAUNCH_SPEC_JSON") ?: run {
+        val specPath = intent.getStringExtra("LAUNCH_SPEC_PATH")
+        val specRaw = when {
+            !specPath.isNullOrBlank() && File(specPath).isFile -> File(specPath).readText()
+            else -> intent.getStringExtra("LAUNCH_SPEC_JSON")
+        }
+        if (specRaw.isNullOrBlank()) {
             finish()
             return
         }
+
         val hudOpacity = intent.getIntExtra("HUD_OPACITY", 78).coerceIn(20, 100) / 100f
         val hudScale = intent.getIntExtra("HUD_SCALE", 100).coerceIn(70, 150) / 100f
         gyroEnabled = intent.getBooleanExtra("GYRO_ENABLED", false)
         val execDataDir = intent.getStringExtra("EXEC_DATA_DIR") ?: filesDir.absolutePath
 
+        // Ensure bundled Android LWJGL3 + GLFW JARs exist on disk
+        MobileRuntimeManager.unpackBundledComponents(this, execDataDir)
+        NativeGameBridge.nativeSetAndroidDpi(resources.displayMetrics.densityDpi.toFloat())
+
         val spec = runCatching {
-            RustCoreBridge.json.decodeFromString(MobileLaunchSpec.serializer(), specJson)
+            gameSpecJsonParser.decodeFromString(MobileLaunchSpec.serializer(), specRaw)
         }.getOrElse {
             finish()
             return
@@ -119,7 +137,7 @@ class MinecraftGameActivity : ComponentActivity(), SensorEventListener {
 
         val logFile = File(spec.gameDir, "logs/golauncher_runtime.log").apply {
             parentFile?.mkdirs()
-            writeText("[GoLauncherMobile] Preparing isolated ':game' process for ${spec.profileName}...\n")
+            writeText("[GoLauncherMobile] Preparing isolated ':game' process for ${spec.profileName} (MC ${spec.gameVersion}, Java ${spec.requiredJavaMajor})...\n")
         }
 
         setContent {
@@ -127,10 +145,16 @@ class MinecraftGameActivity : ComponentActivity(), SensorEventListener {
                 IsolatedGameScreen(
                     spec = spec,
                     execDataDir = execDataDir,
+                    cacheTmpDir = cacheDir.absolutePath,
                     nativeLibDir = applicationInfo.nativeLibraryDir,
                     logFile = logFile,
                     hudOpacity = hudOpacity,
                     hudScale = hudScale,
+                    onTouchSetCursor = { absX, absY ->
+                        cursorX = absX
+                        cursorY = absY
+                        NativeGameBridge.nativePushPointer(cursorX, cursorY)
+                    },
                     onPointerDelta = { dx, dy ->
                         cursorX += dx
                         cursorY += dy
@@ -144,10 +168,9 @@ class MinecraftGameActivity : ComponentActivity(), SensorEventListener {
 
     override fun onSensorChanged(event: SensorEvent?) {
         if (!gyroEnabled || event?.sensor?.type != Sensor.TYPE_GYROSCOPE) return
-        // Smooth gyroscope camera delta
         val pitch = -event.values[0] * 14f
         val yaw = -event.values[1] * 14f
-        if (kotlin.math.abs(pitch) > 0.04f || kotlin.math.abs(yaw) > 0.04f) {
+        if (abs(pitch) > 0.04f || abs(yaw) > 0.04f) {
             cursorX += yaw
             cursorY += pitch
             NativeGameBridge.nativePushPointer(cursorX, cursorY)
@@ -156,7 +179,6 @@ class MinecraftGameActivity : ComponentActivity(), SensorEventListener {
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 
-    // Hardware Keyboard & Bluetooth Gamepad forwarding
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         mapAndroidKeyToGlfw(keyCode)?.let {
             NativeGameBridge.nativePushKey(it, true)
@@ -173,7 +195,6 @@ class MinecraftGameActivity : ComponentActivity(), SensorEventListener {
         return super.onKeyUp(keyCode, event)
     }
 
-    // Physical USB / Bluetooth Mouse support
     override fun onGenericMotionEvent(event: MotionEvent?): Boolean {
         if (event != null && event.isFromSource(InputDevice.SOURCE_MOUSE)) {
             when (event.actionMasked) {
@@ -216,13 +237,17 @@ class MinecraftGameActivity : ComponentActivity(), SensorEventListener {
 private fun IsolatedGameScreen(
     spec: MobileLaunchSpec,
     execDataDir: String,
+    cacheTmpDir: String,
     nativeLibDir: String,
     logFile: File,
     hudOpacity: Float,
     hudScale: Float,
+    onTouchSetCursor: (Float, Float) -> Unit,
     onPointerDelta: (Float, Float) -> Unit,
     onExitGame: () -> Unit
 ) {
+    var surfaceReady by remember { mutableStateOf(false) }
+    var jvmStarted by remember { mutableStateOf(false) }
     var hudVisible by remember { mutableStateOf(true) }
     var showLogOverlay by remember { mutableStateOf(false) }
     var sneakLocked by remember { mutableStateOf(false) }
@@ -231,22 +256,23 @@ private fun IsolatedGameScreen(
     var pinnedCores by remember { mutableIntStateOf(0) }
     var jvmExitCode by remember { mutableStateOf<Int?>(null) }
     var logLines by remember { mutableStateOf(listOf<String>()) }
-    var usedRamMb by remember { mutableLongStateOf(0L) }
+    val resFactor = remember(spec.resolutionScale) { spec.resolutionScale.coerceIn(50, 100) / 100f }
 
-    // Tail runtime log & memory stats cleanly
-    LaunchedEffect(Unit) {
-        while (true) {
-            val rt = Runtime.getRuntime()
-            usedRamMb = (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024)
+    // Only read log file when diagnostic overlay is actually open (zero background I/O during gameplay!)
+    LaunchedEffect(showLogOverlay, jvmExitCode) {
+        while (showLogOverlay || jvmExitCode != null) {
             if (logFile.exists()) {
-                logLines = logFile.readLines().takeLast(80)
+                logLines = runCatching { logFile.readLines().takeLast(120) }.getOrDefault(emptyList())
             }
-            delay(500)
+            if (jvmExitCode != null && !showLogOverlay) break
+            delay(600)
         }
     }
 
-    // Boot isolated native JVM worker thread pinned to ARM64 Performance/Prime cores
-    LaunchedEffect(spec.profileId) {
+    // Wait until SurfaceView has attached ANativeWindow before starting OpenJDK JLI_Launch!
+    LaunchedEffect(surfaceReady, spec.profileId) {
+        if (!surfaceReady || jvmStarted) return@LaunchedEffect
+        jvmStarted = true
         thread(name = "GoLauncher-ARM64-JVM", isDaemon = false) {
             if (spec.pinPerformanceCores) {
                 pinnedCores = NativeGameBridge.nativePinPerformanceCores()
@@ -256,6 +282,7 @@ private fun IsolatedGameScreen(
                     NativeGameBridge.nativeSetEnvironment(pair[0], pair[1])
                 }
             }
+
             val jreLibPaths = listOf(
                 "${spec.javaHomeDir}/lib",
                 "${spec.javaHomeDir}/lib/server",
@@ -269,9 +296,10 @@ private fun IsolatedGameScreen(
             NativeGameBridge.nativeSetEnvironment("JAVA_HOME", spec.javaHomeDir)
             NativeGameBridge.nativeSetEnvironment("LD_LIBRARY_PATH", jreLibPaths)
             NativeGameBridge.nativeSetEnvironment("HOME", spec.gameDir)
+            NativeGameBridge.nativeSetEnvironment("TMPDIR", cacheTmpDir)
 
             val rendererSo = MobileRuntimeManager.resolveRendererLibraryPath(
-                baseDataDir = execDataDir,
+                execDataDir = execDataDir,
                 nativeLibDir = nativeLibDir,
                 backend = spec.rendererBackend
             )
@@ -279,14 +307,23 @@ private fun IsolatedGameScreen(
             val fullJvmOpts = buildList {
                 addAll(spec.jvmArgs)
                 add("-Djava.home=${spec.javaHomeDir}")
-                add("-Djava.class.path=${spec.classpath}")
+                add("-Djava.io.tmpdir=$cacheTmpDir")
+                add("-Dio.netty.native.workdir=$cacheTmpDir")
+                add("-Dorg.lwjgl.system.SharedLibraryExtractPath=$cacheTmpDir")
+                add("-Djna.boot.library.path=$nativeLibDir")
+                add("-Dorg.lwjgl.freetype.libname=$nativeLibDir/liblwjgl_freetype.so")
+                add("-Duser.home=${spec.gameDir}")
                 add("-Duser.dir=${spec.gameDir}")
                 add("-Djava.library.path=$jreLibPaths")
+                add("-cp")
+                add(spec.classpath)
             }.toTypedArray()
 
             val rc = NativeGameBridge.nativeLaunchEmbeddedOpenJdk(
                 javaHome = spec.javaHomeDir,
+                nativeLibDir = nativeLibDir,
                 rendererSoPath = rendererSo,
+                gameDir = spec.gameDir,
                 mainClass = spec.mainClass,
                 jvmOptions = fullJvmOpts,
                 gameArgs = spec.gameArgs.toTypedArray(),
@@ -300,7 +337,7 @@ private fun IsolatedGameScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-        // Zero-Copy EGL/Vulkan ANativeWindow SurfaceView with hardware Dynamic Resolution Scaling!
+        // Zero-Copy EGL ANativeWindow SurfaceView + Smart Menu Tap / 3D Camera Look Input!
         AndroidView(
             factory = { ctx ->
                 SurfaceView(ctx).apply {
@@ -312,15 +349,17 @@ private fun IsolatedGameScreen(
                                 height.coerceAtLeast(720),
                                 spec.resolutionScale
                             )
+                            surfaceReady = true
                         }
 
                         override fun surfaceChanged(h: SurfaceHolder, format: Int, w: Int, hgt: Int) {
                             NativeGameBridge.nativeAttachSurface(
                                 h.surface,
-                                w,
-                                hgt,
+                                w.coerceAtLeast(320),
+                                hgt.coerceAtLeast(240),
                                 spec.resolutionScale
                             )
+                            surfaceReady = true
                         }
 
                         override fun surfaceDestroyed(h: SurfaceHolder) {
@@ -331,10 +370,42 @@ private fun IsolatedGameScreen(
             },
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(Unit) {
-                    detectDragGestures { change, dragAmount ->
-                        change.consume()
-                        onPointerDelta(dragAmount.x * 1.35f, dragAmount.y * 1.35f)
+                .pointerInput(resFactor) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val grabbed = NativeGameBridge.nativeIsCursorGrabbed()
+                        var totalMove = 0f
+
+                        if (!grabbed) {
+                            // Menu / Inventory mode: position cursor directly under finger
+                            onTouchSetCursor(down.position.x * resFactor, down.position.y * resFactor)
+                            NativeGameBridge.nativePushMouseButton(GlfwKeys.MOUSE_LEFT, true)
+                        }
+
+                        do {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                            if (change != null && change.pressed) {
+                                val delta = change.positionChange()
+                                totalMove += abs(delta.x) + abs(delta.y)
+                                if (grabbed) {
+                                    if (delta.x != 0f || delta.y != 0f) {
+                                        onPointerDelta(delta.x * 1.35f, delta.y * 1.35f)
+                                    }
+                                } else {
+                                    onTouchSetCursor(change.position.x * resFactor, change.position.y * resFactor)
+                                }
+                                change.consume()
+                            }
+                        } while (event.changes.any { it.pressed })
+
+                        if (!grabbed) {
+                            NativeGameBridge.nativePushMouseButton(GlfwKeys.MOUSE_LEFT, false)
+                        } else if (totalMove < 12f) {
+                            // Short tap in 3D world triggers right-click / use
+                            NativeGameBridge.nativePushMouseButton(GlfwKeys.MOUSE_RIGHT, true)
+                            NativeGameBridge.nativePushMouseButton(GlfwKeys.MOUSE_RIGHT, false)
+                        }
                     }
                 }
         )
@@ -359,7 +430,7 @@ private fun IsolatedGameScreen(
             )
             if (pinnedCores > 0) {
                 Text(
-                    text = "PERF-CORES: $pinnedCores",
+                    text = "CORES: $pinnedCores",
                     color = Color(0xFF38BDF8),
                     fontSize = 10.sp,
                     fontFamily = FontFamily.Monospace
@@ -391,7 +462,7 @@ private fun IsolatedGameScreen(
         // Low-Latency Customizable Touch Controls Overlay
         if (hudVisible) {
             Box(modifier = Modifier.fillMaxSize().alpha(hudOpacity)) {
-                // Top-Left Quick Function Keys (ESC, F3, F5, Chat, Tab)
+                // Top-Left Quick Function Keys (ESC, F3, F5, Chat, Tab, Drop)
                 Row(
                     modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -491,8 +562,8 @@ private fun IsolatedGameScreen(
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .fillMaxWidth(0.78f)
-                    .fillMaxHeight(0.76f)
+                    .fillMaxWidth(0.84f)
+                    .fillMaxHeight(0.80f)
                     .border(1.dp, Color(0x6610B981), RoundedCornerShape(16.dp))
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -533,7 +604,10 @@ private fun IsolatedGameScreen(
                         items(logLines) { line ->
                             Text(
                                 text = line,
-                                color = if (line.contains("ERROR")) Color(0xFFFDA4AF) else Color(0xFFCBD5E1),
+                                color = if (line.contains("ERROR") || line.contains("Exception"))
+                                    Color(0xFFFDA4AF)
+                                else
+                                    Color(0xFFCBD5E1),
                                 fontSize = 11.sp,
                                 fontFamily = FontFamily.Monospace
                             )

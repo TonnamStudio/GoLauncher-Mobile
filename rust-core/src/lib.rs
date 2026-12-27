@@ -919,11 +919,13 @@ mod tests {
         assert_eq!(required_java_major("1.21.4"), 21);
         assert_eq!(required_java_major("26.4.1"), 25);
 
-        let zgc_flags = build_mobile_gc_and_perf_flags(21, 4096, "auto");
-        assert!(zgc_flags.contains(&"-XX:+UseZGC".to_string()));
-        assert!(zgc_flags.contains(&"-XX:+ZGenerational".to_string()));
+        let flags_21 =
+            build_mobile_gc_and_perf_flags(21, 4096, "auto", "libmobileglues.so");
+        assert!(flags_21.contains(&"-XX:+UseG1GC".to_string()));
+        assert!(flags_21.contains(&"-Dorg.lwjgl.opengl.libname=libmobileglues.so".to_string()));
 
-        let g1_flags = build_mobile_gc_and_perf_flags(17, 3072, "auto");
+        let g1_flags =
+            build_mobile_gc_and_perf_flags(17, 3072, "auto", "libmobileglues.so");
         assert!(g1_flags.contains(&"-XX:+UseG1GC".to_string()));
     }
 
@@ -931,7 +933,7 @@ mod tests {
     fn test_gpu_autotuner_and_desktop_native_filter() {
         let rec = recommend_gpu_profile("Adreno (TM) 750", 12288, true, "1.21.4");
         assert_eq!(rec.recommended_renderer, "mobileglues");
-        assert_eq!(rec.recommended_gc_mode, "zgc_gen");
+        assert_eq!(rec.recommended_gc_mode, "g1gc_mobile");
 
         let legacy = recommend_gpu_profile("Mali-G78", 6144, false, "1.8.9");
         assert_eq!(legacy.recommended_renderer, "holy_gl4es");

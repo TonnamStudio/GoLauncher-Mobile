@@ -1,8 +1,8 @@
 {
-    "version":  "1.0.2",
-    "title":  "GoLauncher Mobile 1.0.2",
-    "notes":  "GoLauncher Mobile 1.0.2: Automatic \u0026 1-Tap ARM64 OpenJDK (Java 8, 17, 21, 25) downloader and extractor in internal executable storage.",
-    "publishedAt":  "2026-12-26",
-    "assetName":  "GoLauncher-Mobile_1.0.2_arm64-v8a.apk",
-    "apkUrl":  "https://github.com/TonnamStudio/GoLauncher-Mobile/raw/main/apk/GoLauncher-Mobile_1.0.2_arm64-v8a.apk"
+    "version":  "1.0.3",
+    "title":  "GoLauncher Mobile 1.0.3",
+    "notes":  "GoLauncher Mobile 1.0.3: Bundled ARM64 LWJGL 3.3.3 + GLFW EGL Bridge + MobileGlues + GL4ES + OpenAL-Soft and JLI_Launch Android Bionic fix.",
+    "publishedAt":  "2026-12-27",
+    "assetName":  "GoLauncher-Mobile_1.0.3_arm64-v8a.apk",
+    "apkUrl":  "https://github.com/TonnamStudio/GoLauncher-Mobile/raw/main/apk/GoLauncher-Mobile_1.0.3_arm64-v8a.apk"
 }

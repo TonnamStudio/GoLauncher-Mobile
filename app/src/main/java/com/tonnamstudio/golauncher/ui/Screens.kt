@@ -1007,8 +1007,8 @@ private fun RendererAndJvmSettingsTab(
             items(
                 listOf(
                     "auto" to "Smart Auto",
-                    "zgc_gen" to "Generational ZGC (<1ms)",
-                    "g1gc_mobile" to "Mobile G1GC"
+                    "zgc_gen" to "Ultra-Low-Pause G1GC (25ms)",
+                    "g1gc_mobile" to "Balanced Mobile G1GC"
                 )
             ) { (id, label) ->
                 FilterChip(

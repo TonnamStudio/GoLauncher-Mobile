@@ -1,6 +1,6 @@
 [package]
 name = "golauncher_core"
-version = "1.0.2"
+version = "1.0.3"
 description = "GoLauncher Mobile Native ARM64 Core Engine (Unified Hub, 64-Thread Downloader, Auto ARM64 OpenJDK Installer, GoSync)"
 authors = ["Tonnam Studio"]
 edition = "2021"

@@ -1,15 +1,15 @@
 cmake_minimum_required(VERSION 3.22.1)
-project("golauncher_game_bridge" LANGUAGES CXX)
+project("pojavexec" LANGUAGES CXX)
 
 add_library(
-    golauncher_game_bridge
+    pojavexec
     SHARED
     golauncher_game_bridge.cpp
 )
 
-# Android 15+ 16KB memory page alignment + link time optimization
+# Android 15+ 16KB memory page alignment + global symbol export for LWJGL3/GLFW dlsym
 target_link_options(
-    golauncher_game_bridge
+    pojavexec
     PRIVATE
     "-Wl,-z,max-page-size=16384"
 )
@@ -21,7 +21,7 @@ find_library(gles3-lib GLESv3)
 find_library(dl-lib dl)
 
 target_link_libraries(
-    golauncher_game_bridge
+    pojavexec
     ${log-lib}
     ${android-lib}
     ${egl-lib}

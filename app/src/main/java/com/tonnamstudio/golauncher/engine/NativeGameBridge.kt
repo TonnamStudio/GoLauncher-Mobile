@@ -1,11 +1,12 @@
 package com.tonnamstudio.golauncher.engine
 
+import android.content.Context
 import android.view.Surface
 import java.io.File
 
 object NativeGameBridge {
     init {
-        System.loadLibrary("golauncher_game_bridge")
+        System.loadLibrary("pojavexec")
     }
 
     @JvmStatic
@@ -13,6 +14,9 @@ object NativeGameBridge {
 
     @JvmStatic
     external fun nativePinPerformanceCores(): Int
+
+    @JvmStatic
+    external fun nativeSetAndroidDpi(dpi: Float)
 
     @JvmStatic
     external fun nativeAttachSurface(
@@ -32,6 +36,9 @@ object NativeGameBridge {
     external fun nativePushKey(glfwKeycode: Int, pressed: Boolean, mods: Int = 0)
 
     @JvmStatic
+    external fun nativePushChar(codepoint: Int)
+
+    @JvmStatic
     external fun nativePushScroll(dx: Float, dy: Float)
 
     @JvmStatic
@@ -43,7 +50,9 @@ object NativeGameBridge {
     @JvmStatic
     external fun nativeLaunchEmbeddedOpenJdk(
         javaHome: String,
+        nativeLibDir: String,
         rendererSoPath: String,
+        gameDir: String,
         mainClass: String,
         jvmOptions: Array<String>,
         gameArgs: Array<String>,
@@ -51,40 +60,31 @@ object NativeGameBridge {
     ): Int
 }
 
-data class MobileRuntimeStatus(
-    val major: Int,
-    val label: String,
-    val subtitle: String,
-    val installed: Boolean,
-    val installDir: String
-)
-
 object MobileRuntimeManager {
-    private val RUNTIME_DESCRIPTIONS = listOf(
-        Triple(8, "ARM64 OpenJDK 8", "Minecraft 1.7.10 – 1.16.5 (HolyGL4ES Fast-Path)"),
-        Triple(17, "ARM64 OpenJDK 17", "Minecraft 1.17 – 1.20.4 (MobileGlues / G1GC)"),
-        Triple(21, "ARM64 OpenJDK 21", "Minecraft 1.20.5 – 1.21.11 (Generational ZGC)"),
-        Triple(25, "ARM64 OpenJDK 25", "Minecraft 26.x+ Latest (Generational ZGC)")
-    )
-
-    fun listStatuses(baseDataDir: String): List<MobileRuntimeStatus> {
-        val rtRoot = File(baseDataDir, "runtimes/arm64-v8a")
-        return RUNTIME_DESCRIPTIONS.map { (major, label, sub) ->
-            val dir = File(rtRoot, "jre-$major")
-            val hasJvm = File(dir, "lib/server/libjvm.so").exists() ||
-                File(dir, "jre/lib/aarch64/server/libjvm.so").exists()
-            MobileRuntimeStatus(
-                major = major,
-                label = label,
-                subtitle = sub,
-                installed = hasJvm,
-                installDir = dir.absolutePath
-            )
+    /**
+     * Extracts bundled Android ARM64 LWJGL 3.3.3 + GLFW EGL Bridge JARs from APK assets
+     * into executable internal storage (`filesDir/components/lwjgl3`) so OpenJDK can load them.
+     */
+    fun unpackBundledComponents(context: Context, execDataDir: String) {
+        runCatching {
+            val outDir = File(execDataDir, "components/lwjgl3").apply { mkdirs() }
+            File(execDataDir, "MobileGlues").mkdirs()
+            val assetList = context.assets.list("components/lwjgl3") ?: emptyArray()
+            for (name in assetList) {
+                if (!name.endsWith(".jar")) continue
+                val dest = File(outDir, name)
+                context.assets.open("components/lwjgl3/$name").use { input ->
+                    val bytes = input.readBytes()
+                    if (!dest.exists() || dest.length() != bytes.size.toLong()) {
+                        dest.writeBytes(bytes)
+                    }
+                }
+            }
         }
     }
 
-    fun resolveRendererLibraryPath(baseDataDir: String, nativeLibDir: String, backend: String): String {
-        val extRenderers = File(baseDataDir, "renderers/arm64-v8a")
+    fun resolveRendererLibraryPath(execDataDir: String, nativeLibDir: String, backend: String): String {
+        val extRenderers = File(execDataDir, "renderers/arm64-v8a")
         val soName = when (backend) {
             "turnip_zink" -> "libOSMesa_zink.so"
             "ltw" -> "libltw.so"
@@ -92,8 +92,10 @@ object MobileRuntimeManager {
             else -> "libmobileglues.so"
         }
         val customPlugin = File(extRenderers, soName)
-        if (customPlugin.exists()) return customPlugin.absolutePath
+        if (customPlugin.isFile) return customPlugin.absolutePath
         val bundled = File(nativeLibDir, soName)
-        return if (bundled.exists()) bundled.absolutePath else ""
+        if (bundled.isFile) return bundled.absolutePath
+        val fallbackMg = File(nativeLibDir, "libmobileglues.so")
+        return if (fallbackMg.isFile) fallbackMg.absolutePath else ""
     }
 }

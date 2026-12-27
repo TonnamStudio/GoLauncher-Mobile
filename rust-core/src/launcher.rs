@@ -154,6 +154,11 @@ pub fn is_desktop_native_artifact(name: &str) -> bool {
         || low.contains("twitch-external-platform")
 }
 
+/// Returns true if a Maven coordinate is Mojang's desktop LWJGL3 module, which we replace with Android ARM64 LWJGL3 + GLFW EGL Bridge!
+pub fn is_desktop_lwjgl_artifact(name: &str) -> bool {
+    name.trim().to_lowercase().starts_with("org.lwjgl:")
+}
+
 pub async fn fetch_minecraft_versions(
     client: &reqwest::Client,
     include_snapshots: bool,
@@ -330,7 +335,7 @@ pub async fn prepare_vanilla_arm64(
                 continue;
             }
             let name = lib.get("name").and_then(|v| v.as_str()).unwrap_or_default();
-            if is_desktop_native_artifact(name) {
+            if is_desktop_native_artifact(name) || is_desktop_lwjgl_artifact(name) {
                 continue;
             }
             if let Some(art) = lib.pointer("/downloads/artifact") {
@@ -550,97 +555,116 @@ pub fn build_renderer_environment(
     gpu_renderer_hint: &str,
     mc_version: &str,
     resolution_scale: u32,
-) -> (String, Vec<(String, String)>) {
-    let effective = if renderer_backend == "auto" || renderer_backend.is_empty() {
-        let gpu_low = gpu_renderer_hint.to_lowercase();
+    paths: &LauncherPaths,
+) -> (String, String, Vec<(String, String)>) {
+    let requested = if renderer_backend == "auto" || renderer_backend.is_empty() {
         let req_java = required_java_major(mc_version);
         if req_java == 8 {
             "holy_gl4es".to_string()
-        } else if gpu_low.contains("adreno") && (gpu_low.contains("7") || gpu_low.contains("8")) {
-            "mobileglues".to_string()
-        } else if gpu_low.contains("mali") || gpu_low.contains("immortalis") {
-            "mobileglues".to_string()
         } else {
+            let _ = gpu_renderer_hint;
             "mobileglues".to_string()
         }
     } else {
         renderer_backend.to_string()
     };
 
-    let mut env = vec![(
-        "GOLAUNCHER_RES_SCALE".to_string(),
-        resolution_scale.clamp(50, 100).to_string(),
-    )];
+    // Fallback gracefully to bundled MobileGlues if an external optional plugin (.so) is not installed yet
+    let effective = match requested.as_str() {
+        "turnip_zink" if !paths.renderers_arm64.join("libOSMesa_zink.so").is_file() => {
+            "mobileglues".to_string()
+        }
+        "ltw" if !paths.renderers_arm64.join("libltw.so").is_file() => "mobileglues".to_string(),
+        other => other.to_string(),
+    };
 
-    match effective.as_str() {
+    let mut env = vec![
+        (
+            "GOLAUNCHER_RES_SCALE".to_string(),
+            resolution_scale.clamp(50, 100).to_string(),
+        ),
+        ("FORCE_VSYNC".into(), "true".into()),
+    ];
+
+    let gl_lib_name = match effective.as_str() {
         "turnip_zink" => {
+            env.push(("AMETHYST_RENDERER".into(), "vulkan_zink".into()));
             env.push(("POJAV_RENDERER".into(), "vulkan_zink".into()));
             env.push(("MESA_LOADER_DRIVER_OVERRIDE".into(), "zink".into()));
             env.push(("GALLIUM_DRIVER".into(), "zink".into()));
             env.push(("TU_DEBUG".into(), "noconform".into()));
-            env.push(("MESA_GL_VERSION_OVERRIDE".into(), "4.6".into()));
+            env.push(("MESA_GL_VERSION_OVERRIDE".into(), "4.6COMPAT".into()));
             env.push(("MESA_GLSL_VERSION_OVERRIDE".into(), "460".into()));
+            "libOSMesa_zink.so".to_string()
         }
         "ltw" => {
+            env.push(("AMETHYST_RENDERER".into(), "opengles3_ltw".into()));
             env.push(("POJAV_RENDERER".into(), "opengles3_ltw".into()));
+            env.push(("POJAVEXEC_EGL".into(), "libltw.so".into()));
             env.push(("LIBGL_ES".into(), "3".into()));
+            "libltw.so".to_string()
         }
         "holy_gl4es" => {
+            env.push(("AMETHYST_RENDERER".into(), "opengles2".into()));
             env.push(("POJAV_RENDERER".into(), "opengles2".into()));
             env.push(("LIBGL_ES".into(), "2".into()));
             env.push(("LIBGL_MIPMAP".into(), "3".into()));
             env.push(("LIBGL_NORMALIZE".into(), "1".into()));
             env.push(("LIBGL_NOERROR".into(), "1".into()));
+            env.push(("LIBGL_NOINTOVLHACK".into(), "1".into()));
+            "libgl4es_114.so".to_string()
         }
         _ => {
-            // MobileGlues (OpenGL ES 3.2 + MultiDraw Indirect + Shader Cache)
-            env.push(("POJAV_RENDERER".into(), "opengles3_desktopgl_zink_kopper".into()));
+            // MobileGlues (OpenGL ES 3.2 + MultiDraw Indirect + Scoped-Storage-Safe MG_DIR_PATH)
+            let _ = fs::create_dir_all(&paths.mobileglues_dir);
+            env.push(("AMETHYST_RENDERER".into(), "opengles_mobileglues".into()));
+            env.push(("POJAV_RENDERER".into(), "opengles_mobileglues".into()));
+            env.push(("POJAVEXEC_EGL".into(), "libmobileglues.so".into()));
+            env.push((
+                "MG_DIR_PATH".into(),
+                paths.mobileglues_dir.to_string_lossy().to_string(),
+            ));
             env.push(("MG_ENABLE_MULTIDRAW_INDIRECT".into(), "1".into()));
             env.push(("MG_MAX_GLSL_CACHE_SIZE".into(), "128".into()));
             env.push(("MG_ANGLE_DEPTH_CLEAR_FIX".into(), "1".into()));
             env.push(("LIBGL_ES".into(), "3".into()));
+            "libmobileglues.so".to_string()
         }
-    }
+    };
 
-    (effective, env)
+    (effective, gl_lib_name, env)
 }
 
-/// Builds optimal ARM64 JVM GC & performance flags (outperforming generic mobile launcher defaults!).
+/// Builds optimal Android ARM64 JVM GC & performance flags (safe on 39-bit VA Android kernels!).
 pub fn build_mobile_gc_and_perf_flags(
     java_major: u32,
     memory_mb: u32,
     gc_mode: &str,
+    gl_lib_name: &str,
 ) -> Vec<String> {
-    let mem = memory_mb.clamp(1024, 12288);
-    let xms = (mem / 2).clamp(512, 2048);
+    let mem = memory_mb.clamp(1024, 8192);
+    let xms = (mem / 2).clamp(512, 1536);
+    let pause_ms = if gc_mode == "zgc_gen" { 25 } else { 35 };
     let mut flags = vec![
         format!("-Xmx{mem}M"),
         format!("-Xms{xms}M"),
         "-XX:+UnlockExperimentalVMOptions".to_string(),
         "-XX:+DisableExplicitGC".to_string(),
-        "-XX:+AlwaysPreTouch".to_string(),
         "-Dsun.rmi.dgc.server.gcInterval=2147483646".to_string(),
-        "-Dorg.lwjgl.opengl.libname=libgl4es_114.so".to_string(),
+        "-Djava.awt.headless=true".to_string(),
+        "-Dos.name=Linux".to_string(),
+        "-Dorg.lwjgl.system.allocator=system".to_string(),
+        format!("-Dorg.lwjgl.opengl.libname={gl_lib_name}"),
         "-Dfml.earlyprogresswindow=false".to_string(),
     ];
 
-    let use_zgc = match gc_mode {
-        "zgc_gen" => java_major >= 21,
-        "g1gc_mobile" => false,
-        _ => java_major >= 21 && mem >= 3584,
-    };
-
-    if use_zgc {
-        // Sub-1ms GC pauses on ARM64 OpenJDK 21/25!
-        flags.push("-XX:+UseZGC".into());
-        flags.push("-XX:+ZGenerational".into());
-    } else if java_major >= 17 {
+    if java_major >= 17 {
         flags.push("-XX:+UseG1GC".into());
         flags.push("-XX:+ParallelRefProcEnabled".into());
-        flags.push("-XX:MaxGCPauseMillis=35".into());
-        flags.push("-XX:G1NewSizePercent=25".into());
-        flags.push("-XX:G1MaxNewSizePercent=40".into());
-        flags.push("-XX:G1HeapRegionSize=16M".into());
+        flags.push(format!("-XX:MaxGCPauseMillis={pause_ms}"));
+        flags.push("-XX:G1NewSizePercent=20".into());
+        flags.push("-XX:G1MaxNewSizePercent=35".into());
+        flags.push("-XX:G1HeapRegionSize=8M".into());
         flags.push("-XX:G1ReservePercent=15".into());
     } else {
         flags.push("-XX:+UseG1GC".into());
@@ -716,15 +740,37 @@ pub async fn prepare_and_build_mobile_launch_spec(
     };
 
     // Build Android ARM64 Classpath (`:` separator on Linux/Android!)
+    // 1. Prepend bundled Android ARM64 LWJGL 3.3.3 + GLFW EGL Bridge JARs first!
     let mut cp_entries = Vec::new();
     let mut seen = HashSet::new();
+    for jar_name in [
+        "lwjgl-3.3.3-merged-modules.jar",
+        "lwjgl.jar",
+        "lwjgl-stb.jar",
+        "lwjgl-openal.jar",
+        "lwjgl-tinyfd.jar",
+        "lwjgl-freetype.jar",
+        "lwjgl-nanovg.jar",
+        "lwjgl-lwjglx.jar",
+        "jsr305.jar",
+    ] {
+        let p = paths.lwjgl3_dir.join(jar_name);
+        if p.is_file() {
+            let s = p.to_string_lossy().to_string();
+            if seen.insert(s.clone()) {
+                cp_entries.push(s);
+            }
+        }
+    }
+
+    // 2. Append all non-desktop-LWJGL pure-Java game & modloader libraries
     if let Some(libs) = effective_json.get("libraries").and_then(|v| v.as_array()) {
         for lib in libs {
             if !evaluate_mobile_rules(lib.get("rules")) {
                 continue;
             }
             let name = lib.get("name").and_then(|v| v.as_str()).unwrap_or_default();
-            if is_desktop_native_artifact(name) {
+            if is_desktop_native_artifact(name) || is_desktop_lwjgl_artifact(name) {
                 continue;
             }
             let rel = lib
@@ -773,11 +819,12 @@ pub async fn prepare_and_build_mobile_launch_spec(
         &profile.renderer_backend
     };
 
-    let (effective_renderer, renderer_env) = build_renderer_environment(
+    let (effective_renderer, gl_lib_name, renderer_env) = build_renderer_environment(
         chosen_renderer_pref,
         gpu_renderer_hint,
         &profile.game_version,
         res_scale,
+        paths,
     );
 
     let mem_mb = if profile.memory_mb >= 1024 {
@@ -786,13 +833,26 @@ pub async fn prepare_and_build_mobile_launch_spec(
         settings.default_memory_mb
     };
 
-    let mut jvm_args = build_mobile_gc_and_perf_flags(java_major, mem_mb, &profile.gc_mode);
+    let mut jvm_args =
+        build_mobile_gc_and_perf_flags(java_major, mem_mb, &profile.gc_mode, &gl_lib_name);
     let extra_jvm = profile
         .jvm_args
         .as_deref()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or(&settings.custom_jvm_args);
     for token in extra_jvm.split_whitespace() {
+        // Strip desktop/unsafe flags that abort HotSpot on 39-bit VA Android ARM64 kernels
+        if token.contains("UseZGC")
+            || token.contains("ZGenerational")
+            || token.contains("AlwaysPreTouch")
+            || token.contains("UseLargePages")
+            || token.contains("UseTransparentHugePages")
+            || token.starts_with("-Dorg.lwjgl.opengl.libname")
+            || token.starts_with("-Xmx")
+            || token.starts_with("-Xms")
+        {
+            continue;
+        }
         if !jvm_args.iter().any(|x| x == token) {
             jvm_args.push(token.to_string());
         }

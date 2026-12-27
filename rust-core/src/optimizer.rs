@@ -17,12 +17,8 @@ pub fn recommend_gpu_profile(
 ) -> GpuAutoTuneRecommendation {
     let low = gl_renderer.to_lowercase();
     let java_major = required_java_major(mc_version);
-    let safe_ram = ((total_device_ram_mb as f32 * 0.48) as u32 / 256 * 256).clamp(1536, 8192);
-    let gc_mode = if java_major >= 21 && safe_ram >= 3584 {
-        "zgc_gen"
-    } else {
-        "g1gc_mobile"
-    };
+    let safe_ram = ((total_device_ram_mb as f32 * 0.42) as u32 / 256 * 256).clamp(1536, 6144);
+    let gc_mode = "g1gc_mobile";
 
     if java_major == 8 {
         return GpuAutoTuneRecommendation {

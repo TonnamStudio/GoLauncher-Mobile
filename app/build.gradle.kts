@@ -14,8 +14,8 @@ android {
         applicationId = "com.tonnamstudio.golauncher.mobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10002
-        versionName = "1.0.2"
+        versionCode = 10003
+        versionName = "1.0.3"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -23,7 +23,7 @@ android {
 
         externalNativeBuild {
             cmake {
-                cppFlags += listOf("-std=c++17", "-O3", "-ffast-math", "-fvisibility=hidden")
+                cppFlags += listOf("-std=c++17", "-O3")
                 arguments += listOf("-DANDROID_STL=c++_shared")
             }
         }

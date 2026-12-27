@@ -118,7 +118,7 @@ data class MobileLauncherSettings(
     val maxConcurrentDownloads: Int = 48,
     val defaultRenderer: String = "auto",
     val defaultResolutionScale: Int = 85,
-    val killLauncherOnBoot: Boolean = true,
+    val killLauncherOnBoot: Boolean = false,
     val pinPerformanceCores: Boolean = true,
     val sustainedPerformanceMode: Boolean = true,
     val gyroAimEnabled: Boolean = false,

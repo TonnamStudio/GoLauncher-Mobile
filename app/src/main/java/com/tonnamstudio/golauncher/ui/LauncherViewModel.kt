@@ -9,6 +9,7 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.tonnamstudio.golauncher.core.*
+import com.tonnamstudio.golauncher.engine.MobileRuntimeManager
 import com.tonnamstudio.golauncher.engine.NativeGameBridge
 import com.tonnamstudio.golauncher.game.MinecraftGameActivity
 import kotlinx.coroutines.Job
@@ -46,8 +47,8 @@ enum class InstallationTab(val title: String) {
 
 data class LauncherUiState(
     val isBooting: Boolean = true,
-    val bootStage: String = "Initializing GoLauncher Mobile 1.0.2...",
-    val version: String = "1.0.2",
+    val bootStage: String = "Initializing GoLauncher Mobile 1.0.3...",
+    val version: String = "1.0.3",
     val detectedGpu: String = "Detecting Mobile GPU...",
     val deviceRamMb: Int = 8192,
     val localLanIp: String = "127.0.0.1",
@@ -121,6 +122,9 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
             baseDataDir = rootFile.absolutePath
             internalExecDir = ctx.filesDir.absolutePath
 
+            // Ensure bundled Android ARM64 LWJGL3 + GLFW Bridge JARs are unpacked before building launch specs
+            MobileRuntimeManager.unpackBundledComponents(ctx, internalExecDir)
+
             val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
             val memInfo = ActivityManager.MemoryInfo()
             am?.getMemoryInfo(memInfo)
@@ -134,7 +138,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                 showToast("Core init error: ${err.message}")
             }
 
-            val coreVer = RustCoreBridge.call<String>("get_version").getOrDefault("1.0.2")
+            val coreVer = RustCoreBridge.call<String>("get_version").getOrDefault("1.0.3")
             val settings = RustCoreBridge.call<MobileLauncherSettings>("get_settings")
                 .getOrDefault(MobileLauncherSettings(dataDir = baseDataDir))
             val profiles = RustCoreBridge.call<List<GameProfile>>("list_profiles")
@@ -431,9 +435,12 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(isBusyTask = false) }
                 val ctx = getApplication<Application>()
                 val specJson = RustCoreBridge.json.encodeToString(MobileLaunchSpec.serializer(), spec)
+                val specFile = File(ctx.filesDir, "active_launch_spec.json")
+                specFile.writeText(specJson)
+
                 val intent = Intent(ctx, MinecraftGameActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    putExtra("LAUNCH_SPEC_JSON", specJson)
+                    putExtra("LAUNCH_SPEC_PATH", specFile.absolutePath)
                     putExtra("BASE_DATA_DIR", baseDataDir)
                     putExtra("EXEC_DATA_DIR", internalExecDir)
                     putExtra("HUD_OPACITY", s.settings.touchHudOpacity)
@@ -441,12 +448,6 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                     putExtra("GYRO_ENABLED", s.settings.gyroAimEnabled)
                 }
                 ctx.startActivity(intent)
-
-                // Zero-Launcher-RAM Mode: kill Launcher UI process to free 300-450 MB RAM exclusively for Minecraft!
-                if (spec.killLauncherOnBoot) {
-                    delay(650)
-                    Process.killProcess(Process.myPid())
-                }
             }.onFailure { err ->
                 _state.update { it.copy(isBusyTask = false) }
                 showToast("Launch prep failed: ${err.message}")
