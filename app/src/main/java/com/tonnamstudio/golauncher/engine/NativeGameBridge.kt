@@ -68,7 +68,19 @@ object MobileRuntimeManager {
      */
     fun unpackBundledComponents(context: Context, execDataDir: String) {
         runCatching {
-            File(execDataDir, "MobileGlues").mkdirs()
+            val mgDir = File(execDataDir, "MobileGlues").apply { mkdirs() }
+            val mgCfg = File(mgDir, "config.json")
+            if (!mgCfg.exists()) {
+                mgCfg.writeText(
+                    """
+                    {
+                      "maxGlslCacheSize": 64,
+                      "enableExtDirectStateAccess": 1,
+                      "enableExtTimerQuery": 1
+                    }
+                    """.trimIndent()
+                )
+            }
             val resolvFile = File(execDataDir, "resolv.conf")
             if (!resolvFile.exists()) {
                 resolvFile.writeText("nameserver 8.8.8.8\nnameserver 1.1.1.1\n")

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -14,6 +15,11 @@
 
     <application
         android:allowBackup="true"
+        android:allowNativeHeapPointerTagging="false"
+        android:memtagMode="off"
+        android:gwpAsanMode="never"
+        android:isGame="true"
+        android:hasFragileUserData="true"
         android:appCategory="game"
         android:hardwareAccelerated="true"
         android:icon="@mipmap/ic_launcher"
@@ -21,7 +27,8 @@
         android:label="GoLauncher"
         android:supportsRtl="true"
         android:usesCleartextTraffic="true"
-        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
+        tools:targetApi="35">
 
         <!-- Tier 1: 120Hz Native Jetpack Compose Launcher Workspace -->
         <activity
@@ -39,6 +46,7 @@
         <activity
             android:name=".game.MinecraftGameActivity"
             android:process=":game"
+            android:memtagMode="off"
             android:exported="false"
             android:largeHeap="true"
             android:screenOrientation="sensorLandscape"

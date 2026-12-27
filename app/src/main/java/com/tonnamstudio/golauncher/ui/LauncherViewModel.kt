@@ -47,8 +47,8 @@ enum class InstallationTab(val title: String) {
 
 data class LauncherUiState(
     val isBooting: Boolean = true,
-    val bootStage: String = "Initializing GoLauncher Mobile 1.0.4...",
-    val version: String = "1.0.4",
+    val bootStage: String = "Initializing GoLauncher Mobile 1.0.5...",
+    val version: String = "1.0.5",
     val detectedGpu: String = "Detecting Mobile GPU...",
     val deviceRamMb: Int = 8192,
     val localLanIp: String = "127.0.0.1",
@@ -140,7 +140,7 @@ class LauncherViewModel(app: Application) : AndroidViewModel(app) {
                 showToast("Core init error: ${err.message}")
             }
 
-            val coreVer = RustCoreBridge.call<String>("get_version").getOrDefault("1.0.4")
+            val coreVer = RustCoreBridge.call<String>("get_version").getOrDefault("1.0.5")
             val settings = RustCoreBridge.call<MobileLauncherSettings>("get_settings")
                 .getOrDefault(MobileLauncherSettings(dataDir = baseDataDir))
             val profiles = RustCoreBridge.call<List<GameProfile>>("list_profiles")

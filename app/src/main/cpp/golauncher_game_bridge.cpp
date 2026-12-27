@@ -6,6 +6,7 @@
 #include <GLES3/gl3.h>
 #include <dirent.h>
 #include <dlfcn.h>
+#include <malloc.h>
 #include <pthread.h>
 #include <sched.h>
 #include <signal.h>
@@ -568,6 +569,15 @@ using JLI_Launch_t = jint (*)(
 );
 
 } // namespace
+
+// Disable Android Bionic ARM64 TBI heap pointer tagging so OpenJDK HotSpot compressed/masked pointers never abort free()
+__attribute__((constructor))
+void disable_bionic_heap_pointer_tagging() {
+#if defined(__BIONIC__)
+    constexpr int kBionicSetHeapTaggingLevel = -204;
+    mallopt(kBionicSetHeapTaggingLevel, 0);
+#endif
+}
 
 // ============================================================================
 // JNI_OnLoad: Dual-VM Hook (First load = Android ART, Second load = OpenJDK!)

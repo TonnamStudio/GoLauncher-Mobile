@@ -1,8 +1,8 @@
 {
-    "version":  "1.0.4",
-    "title":  "GoLauncher Mobile 1.0.4",
-    "notes":  "GoLauncher Mobile 1.0.4: Fixed libjli execve LD_LIBRARY_PATH \u0026 Android 10-15 Bionic linker loader, added isolated LWJGL 3.3.3 \u0026 3.4.1 ARM64 support, GLFW stub properties, and automatic Crash Log Viewer.",
+    "version":  "1.0.5",
+    "title":  "GoLauncher Mobile 1.0.5",
+    "notes":  "GoLauncher Mobile 1.0.5: Disabled Android 11-15 ARM64 Bionic heap pointer tagging for OpenJDK HotSpot compatibility and enabled 64 MB MobileGlues GLSL cache + DSA.",
     "publishedAt":  "2026-12-27",
-    "assetName":  "GoLauncher-Mobile_1.0.4_arm64-v8a.apk",
-    "apkUrl":  "https://github.com/TonnamStudio/GoLauncher-Mobile/raw/main/apk/GoLauncher-Mobile_1.0.4_arm64-v8a.apk"
+    "assetName":  "GoLauncher-Mobile_1.0.5_arm64-v8a.apk",
+    "apkUrl":  "https://github.com/TonnamStudio/GoLauncher-Mobile/raw/main/apk/GoLauncher-Mobile_1.0.5_arm64-v8a.apk"
 }
