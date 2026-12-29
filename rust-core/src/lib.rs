@@ -995,11 +995,12 @@ mod tests {
 
         let flags_21 =
             build_mobile_gc_and_perf_flags(21, 4096, "auto", "libmobileglues.so");
-        assert!(flags_21.contains(&"-XX:+UseG1GC".to_string()));
+        assert!(flags_21.contains(&"-XX:+UseParallelGC".to_string()));
+        assert!(flags_21.contains(&"-Dorg.lwjgl.util.NoChecks=true".to_string()));
         assert!(flags_21.contains(&"-Dorg.lwjgl.opengl.libname=libmobileglues.so".to_string()));
 
         let g1_flags =
-            build_mobile_gc_and_perf_flags(17, 3072, "auto", "libmobileglues.so");
+            build_mobile_gc_and_perf_flags(17, 3072, "g1gc_mobile", "libmobileglues.so");
         assert!(g1_flags.contains(&"-XX:+UseG1GC".to_string()));
     }
 

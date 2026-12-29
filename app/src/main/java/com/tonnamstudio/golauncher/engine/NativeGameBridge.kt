@@ -71,18 +71,21 @@ object MobileRuntimeManager {
             val mgDir = File(execDataDir, "MobileGlues").apply { mkdirs() }
             val mgCfg = File(mgDir, "config.json")
             val shouldWriteCfg = !mgCfg.exists() ||
-                !runCatching { mgCfg.readText().contains("customGLVersion") }.getOrDefault(false)
+                !runCatching { mgCfg.readText().contains("\"mgConfigVersion\": 2") }.getOrDefault(false)
             if (shouldWriteCfg) {
                 mgCfg.writeText(
                     """
                     {
+                      "mgConfigVersion": 2,
                       "enableANGLE": 0,
+                      "ignoreError": 2,
                       "enableNoError": 1,
                       "enableExtComputeShader": 0,
-                      "enableExtTimerQuery": 1,
+                      "enableExtTimerQuery": 0,
                       "enableExtDirectStateAccess": 1,
-                      "maxGlslCacheSize": 64,
+                      "maxGlslCacheSize": 128,
                       "angleDepthClearFixMode": 0,
+                      "bufferCoherentAsFlush": 1,
                       "customGLVersion": 46,
                       "fsr1Setting": 0,
                       "hideMGEnvLevel": 0

@@ -1,4 +1,4 @@
-$ErrorActionPreference = "Stop"
+﻿$ErrorActionPreference = "Stop"
 $SourceDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $GithubDir = "D:\Tonnam Studio\GoLauncher\Mobile\Github\GoLauncher Mobile"
 
@@ -20,7 +20,7 @@ $apkSrc = "$SourceDir\release-apk\$apkName"
 $manifest = [ordered]@{
     version     = $ver
     title       = "GoLauncher Mobile $ver"
-    notes       = "GoLauncher Mobile ${ver}: Added 1-Click Google Drive Cloud Sync (PC <-> Mobile) with full settings, mod configs, map data & optional Worlds sync."
+    notes       = "GoLauncher Mobile ${ver}: Major Mobile FPS Overhaul - Zero-Skia Native SurfaceView, Android ADPF 120Hz CPU/GPU Boost, EGL NO_ERROR/ES3, MobileGlues v2.0.1.1 (ignoreError=2 + 128MB shader cache + TimerQuery OFF), bundled LTW renderer, uncapped VSync, 120Hz unlock, Render-Thread-only core pinning, buffered stdio logger, Zero-Barrier ParallelGC + C2 JIT + LWJGL NoChecks."
     publishedAt = (Get-Date -Format "yyyy-MM-dd")
     assetName   = $apkName
     apkUrl      = "https://github.com/TonnamStudio/GoLauncher-Mobile/raw/main/apk/$apkName"

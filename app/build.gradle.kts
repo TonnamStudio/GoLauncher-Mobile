@@ -14,8 +14,8 @@ android {
         applicationId = "com.tonnamstudio.golauncher.mobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10014
-        versionName = "1.0.14"
+        versionCode = 10100
+        versionName = "1.1.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

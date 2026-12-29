@@ -7,20 +7,23 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Process
 import android.text.InputType
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -39,11 +42,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -54,6 +57,7 @@ import com.tonnamstudio.golauncher.ui.GoLauncherTheme
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import kotlin.math.abs
 
@@ -94,9 +98,24 @@ class MinecraftGameActivity : ComponentActivity(), SensorEventListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY) }
 
-        // Immersive fullscreen + keep screen awake + display cutout support
+        // Immersive fullscreen + keep screen awake + eliminate window background overdraw + unlock 120Hz/144Hz refresh rate
+        window.setBackgroundDrawable(null)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        var maxRefreshRate = 120f
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                val bestMode = display?.supportedModes?.maxByOrNull { it.refreshRate }
+                if (bestMode != null) {
+                    maxRefreshRate = bestMode.refreshRate
+                    window.attributes = window.attributes.apply {
+                        preferredDisplayModeId = bestMode.modeId
+                        preferredRefreshRate = bestMode.refreshRate
+                    }
+                }
+            }
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             window.attributes = window.attributes.apply {
                 layoutInDisplayCutoutMode =
@@ -151,38 +170,262 @@ class MinecraftGameActivity : ComponentActivity(), SensorEventListener {
         val dm = resources.displayMetrics
         val physW = maxOf(dm.widthPixels, dm.heightPixels).coerceAtLeast(1280)
         val physH = minOf(dm.widthPixels, dm.heightPixels).coerceAtLeast(720)
+        val resFactor = spec.resolutionScale.coerceIn(50, 100) / 100f
 
-        setContent {
-            GoLauncherTheme {
-                IsolatedGameScreen(
-                    spec = spec,
-                    execDataDir = execDataDir,
-                    cacheTmpDir = cacheDir.absolutePath,
-                    nativeLibDir = applicationInfo.nativeLibraryDir,
-                    initialWidth = physW,
-                    initialHeight = physH,
-                    logFile = logFile,
-                    sessionMarkerFile = sessionMarkerFile,
-                    hudOpacity = hudOpacity,
-                    hudScale = hudScale,
-                    onTouchSetCursor = { absX, absY ->
-                        cursorX = absX
-                        cursorY = absY
-                        NativeGameBridge.nativePushPointer(cursorX, cursorY)
-                    },
-                    onPointerDelta = { dx, dy ->
-                        cursorX += dx
-                        cursorY += dy
-                        NativeGameBridge.nativePushPointer(cursorX, cursorY)
-                    },
-                    onExitGame = {
-                        runCatching { sessionMarkerFile.delete() }
-                        finish()
-                        android.os.Process.killProcess(android.os.Process.myPid())
+        val jvmStartedFlag = AtomicBoolean(false)
+        val jvmExitCodeState = mutableStateOf<Int?>(null)
+        val showLogOverlayState = mutableStateOf(false)
+
+        fun startJvmOnce() {
+            if (!jvmStartedFlag.compareAndSet(false, true)) return
+            thread(name = "GoLauncher-ARM64-JVM", isDaemon = false) {
+                // NOTE: Do NOT restrict affinity before JLI_Launch (would trap all GC/JIT/ChunkBuilder threads!).
+                // libpojavexec's pojavInit() activates Android ADPF + boosts ONLY Minecraft's Render Thread.
+                for (pair in spec.rendererEnv) {
+                    if (pair.size >= 2) {
+                        NativeGameBridge.nativeSetEnvironment(pair[0], pair[1])
                     }
+                }
+
+                val lwjglNativesDir = MobileRuntimeManager.resolveLwjglNativesDir(
+                    execDataDir = execDataDir,
+                    lwjglVersion = spec.lwjglVersion
                 )
+                val resolvPath = File(execDataDir, "resolv.conf").absolutePath
+                val scaledW = ((physW * spec.resolutionScale.coerceIn(50, 100)) / 100).coerceAtLeast(640)
+                val scaledH = ((physH * spec.resolutionScale.coerceIn(50, 100)) / 100).coerceAtLeast(360)
+                val cpuCores = Runtime.getRuntime().availableProcessors().coerceAtLeast(2)
+
+                val jreLibPaths = listOf(
+                    "${spec.javaHomeDir}/lib/jli",
+                    "${spec.javaHomeDir}/lib",
+                    "${spec.javaHomeDir}/jre/lib/aarch64/jli",
+                    "${spec.javaHomeDir}/jre/lib/aarch64",
+                    lwjglNativesDir,
+                    applicationInfo.nativeLibraryDir
+                ).joinToString(":")
+
+                NativeGameBridge.nativeSetEnvironment("JAVA_HOME", spec.javaHomeDir)
+                NativeGameBridge.nativeSetEnvironment("HOME", spec.gameDir)
+                NativeGameBridge.nativeSetEnvironment("TMPDIR", cacheDir.absolutePath)
+
+                val rendererSo = MobileRuntimeManager.resolveRendererLibraryPath(
+                    execDataDir = execDataDir,
+                    nativeLibDir = applicationInfo.nativeLibraryDir,
+                    backend = spec.rendererBackend
+                )
+
+                val fullJvmOpts = buildList {
+                    addAll(spec.jvmArgs)
+                    add("-XX:ActiveProcessorCount=$cpuCores")
+                    add("-Djava.home=${spec.javaHomeDir}")
+                    add("-Djava.io.tmpdir=${cacheDir.absolutePath}")
+                    add("-Dio.netty.native.workdir=${cacheDir.absolutePath}")
+                    add("-Dorg.lwjgl.system.SharedLibraryExtractPath=${cacheDir.absolutePath}")
+                    add("-Dorg.lwjgl.librarypath=$lwjglNativesDir")
+                    add("-Djna.tmpdir=${cacheDir.absolutePath}")
+                    add("-Djna.boot.library.path=${applicationInfo.nativeLibraryDir}")
+                    add("-Dorg.lwjgl.freetype.libname=$lwjglNativesDir/libfreetype.so")
+                    add("-Dorg.lwjgl.spvc.libname=${applicationInfo.nativeLibraryDir}/libspirv-cross-c-shared.so")
+                    add("-Dorg.lwjgl.shaderc.libname=${applicationInfo.nativeLibraryDir}/libshaderc.so")
+                    add("-Dglfwstub.windowWidth=$scaledW")
+                    add("-Dglfwstub.windowHeight=$scaledH")
+                    add("-Dglfwstub.initEgl=false")
+                    add("-Dext.net.resolvPath=$resolvPath")
+                    add("-Duser.home=${spec.gameDir}")
+                    add("-Duser.dir=${spec.gameDir}")
+                    add("-Djava.library.path=$jreLibPaths")
+                    add("-cp")
+                    add(spec.classpath)
+                }.toTypedArray()
+
+                val rc = NativeGameBridge.nativeLaunchEmbeddedOpenJdk(
+                    javaHome = spec.javaHomeDir,
+                    nativeLibDir = applicationInfo.nativeLibraryDir,
+                    lwjglNativesDir = lwjglNativesDir,
+                    rendererSoPath = rendererSo,
+                    gameDir = spec.gameDir,
+                    mainClass = spec.mainClass,
+                    jvmOptions = fullJvmOpts,
+                    gameArgs = spec.gameArgs.toTypedArray(),
+                    logFile = logFile.absolutePath
+                )
+                runOnUiThread {
+                    jvmExitCodeState.value = rc
+                    if (rc == 0) {
+                        runCatching { sessionMarkerFile.delete() }
+                    } else {
+                        showLogOverlayState.value = true
+                    }
+                }
             }
         }
+
+        // Zero-Skia-Overdraw Native Android FrameLayout -> Native SurfaceView (bottom) + Transparent Compose HUD (top)!
+        val rootFrame = FrameLayout(this)
+
+        val keyboardView = GameKeyboardInputView(this)
+        rootFrame.addView(keyboardView, FrameLayout.LayoutParams(1, 1))
+
+        val gameSurfaceView = SurfaceView(this).apply {
+            holder.addCallback(object : SurfaceHolder.Callback {
+                private fun applyHighRefreshRate(surface: Surface) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        runCatching {
+                            surface.setFrameRate(
+                                maxRefreshRate,
+                                Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                                Surface.CHANGE_FRAME_RATE_ALWAYS
+                            )
+                        }
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        runCatching {
+                            surface.setFrameRate(
+                                maxRefreshRate,
+                                Surface.FRAME_RATE_COMPATIBILITY_DEFAULT
+                            )
+                        }
+                    }
+                }
+
+                override fun surfaceCreated(h: SurfaceHolder) {
+                    applyHighRefreshRate(h.surface)
+                    NativeGameBridge.nativeAttachSurface(
+                        h.surface,
+                        width.coerceAtLeast(1280),
+                        height.coerceAtLeast(720),
+                        spec.resolutionScale
+                    )
+                    startJvmOnce()
+                }
+
+                override fun surfaceChanged(h: SurfaceHolder, format: Int, w: Int, hgt: Int) {
+                    applyHighRefreshRate(h.surface)
+                    NativeGameBridge.nativeAttachSurface(
+                        h.surface,
+                        w.coerceAtLeast(320),
+                        hgt.coerceAtLeast(240),
+                        spec.resolutionScale
+                    )
+                    startJvmOnce()
+                }
+
+                override fun surfaceDestroyed(h: SurfaceHolder) {
+                    NativeGameBridge.nativeAttachSurface(null, 0, 0, 100)
+                }
+            })
+
+            // Pure Native Zero-Allocation Touch Listener (ZERO Compose pointerInput overhead on 120Hz/240Hz touch!)
+            var activePointerId = MotionEvent.INVALID_POINTER_ID
+            var lastX = 0f
+            var lastY = 0f
+            var totalMove = 0f
+            var startedGrabbed = false
+
+            setOnTouchListener { _, ev ->
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        activePointerId = ev.getPointerId(0)
+                        lastX = ev.x
+                        lastY = ev.y
+                        totalMove = 0f
+                        startedGrabbed = NativeGameBridge.nativeIsCursorGrabbed()
+                        if (!startedGrabbed) {
+                            cursorX = ev.x * resFactor
+                            cursorY = ev.y * resFactor
+                            NativeGameBridge.nativePushPointer(cursorX, cursorY)
+                            NativeGameBridge.nativePushMouseButton(GlfwKeys.MOUSE_LEFT, true)
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val idx = ev.findPointerIndex(activePointerId)
+                        if (idx >= 0) {
+                            val x = ev.getX(idx)
+                            val y = ev.getY(idx)
+                            val dx = x - lastX
+                            val dy = y - lastY
+                            lastX = x
+                            lastY = y
+                            totalMove += abs(dx) + abs(dy)
+                            if (startedGrabbed) {
+                                if (dx != 0f || dy != 0f) {
+                                    cursorX += dx * 1.35f
+                                    cursorY += dy * 1.35f
+                                    NativeGameBridge.nativePushPointer(cursorX, cursorY)
+                                }
+                            } else {
+                                cursorX = x * resFactor
+                                cursorY = y * resFactor
+                                NativeGameBridge.nativePushPointer(cursorX, cursorY)
+                            }
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        if (!startedGrabbed) {
+                            NativeGameBridge.nativePushMouseButton(GlfwKeys.MOUSE_LEFT, false)
+                        } else if (ev.actionMasked == MotionEvent.ACTION_UP && totalMove < 12f) {
+                            NativeGameBridge.nativePushMouseButton(GlfwKeys.MOUSE_RIGHT, true)
+                            NativeGameBridge.nativePushMouseButton(GlfwKeys.MOUSE_RIGHT, false)
+                        }
+                        activePointerId = MotionEvent.INVALID_POINTER_ID
+                        true
+                    }
+                    else -> false
+                }
+            }
+        }
+        rootFrame.addView(
+            gameSurfaceView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        val hudOverlayView = ComposeView(this).apply {
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            setContent {
+                GoLauncherTheme {
+                    GameHudOverlay(
+                        spec = spec,
+                        logFile = logFile,
+                        hudOpacity = hudOpacity,
+                        hudScale = hudScale,
+                        jvmExitCode = jvmExitCodeState.value,
+                        showLogOverlay = showLogOverlayState.value,
+                        onSetShowLogOverlay = { showLogOverlayState.value = it },
+                        onToggleKeyboard = {
+                            keyboardView.post {
+                                keyboardView.requestFocus()
+                                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                                imm?.showSoftInput(keyboardView, InputMethodManager.SHOW_IMPLICIT)
+                            }
+                        },
+                        onPointerDelta = { dx, dy ->
+                            cursorX += dx
+                            cursorY += dy
+                            NativeGameBridge.nativePushPointer(cursorX, cursorY)
+                        },
+                        onExitGame = {
+                            runCatching { sessionMarkerFile.delete() }
+                            finish()
+                            Process.killProcess(Process.myPid())
+                        }
+                    )
+                }
+            }
+        }
+        rootFrame.addView(
+            hudOverlayView,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        setContentView(rootFrame)
     }
 
     override fun onSensorChanged(event: SensorEvent?) {
@@ -256,42 +499,23 @@ class MinecraftGameActivity : ComponentActivity(), SensorEventListener {
 }
 
 @Composable
-private fun IsolatedGameScreen(
+private fun GameHudOverlay(
     spec: MobileLaunchSpec,
-    execDataDir: String,
-    cacheTmpDir: String,
-    nativeLibDir: String,
-    initialWidth: Int,
-    initialHeight: Int,
     logFile: File,
-    sessionMarkerFile: File,
     hudOpacity: Float,
     hudScale: Float,
-    onTouchSetCursor: (Float, Float) -> Unit,
+    jvmExitCode: Int?,
+    showLogOverlay: Boolean,
+    onSetShowLogOverlay: (Boolean) -> Unit,
+    onToggleKeyboard: () -> Unit,
     onPointerDelta: (Float, Float) -> Unit,
     onExitGame: () -> Unit
 ) {
-    var surfaceReady by remember { mutableStateOf(false) }
-    var jvmStarted by remember { mutableStateOf(false) }
     var hudVisible by remember { mutableStateOf(true) }
-    var showLogOverlay by remember { mutableStateOf(false) }
     var sneakLocked by remember { mutableStateOf(false) }
     var sprintLocked by remember { mutableStateOf(false) }
     var activeHotbarSlot by remember { mutableIntStateOf(0) }
-    var pinnedCores by remember { mutableIntStateOf(0) }
-    var jvmExitCode by remember { mutableStateOf<Int?>(null) }
     var logLines by remember { mutableStateOf(listOf<String>()) }
-    var keyboardViewRef by remember { mutableStateOf<View?>(null) }
-    val resFactor = remember(spec.resolutionScale) { spec.resolutionScale.coerceIn(50, 100) / 100f }
-
-    fun toggleSoftKeyboard() {
-        val v = keyboardViewRef ?: return
-        v.post {
-            v.requestFocus()
-            val imm = v.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-            imm?.showSoftInput(v, InputMethodManager.SHOW_IMPLICIT)
-        }
-    }
 
     // Only read log file when diagnostic overlay is actually open (zero background I/O during gameplay!)
     LaunchedEffect(showLogOverlay, jvmExitCode) {
@@ -304,174 +528,8 @@ private fun IsolatedGameScreen(
         }
     }
 
-    // Wait until SurfaceView has attached ANativeWindow before starting OpenJDK JLI_Launch!
-    LaunchedEffect(surfaceReady, spec.profileId) {
-        if (!surfaceReady || jvmStarted) return@LaunchedEffect
-        jvmStarted = true
-        thread(name = "GoLauncher-ARM64-JVM", isDaemon = false) {
-            if (spec.pinPerformanceCores) {
-                pinnedCores = NativeGameBridge.nativePinPerformanceCores()
-            }
-            for (pair in spec.rendererEnv) {
-                if (pair.size >= 2) {
-                    NativeGameBridge.nativeSetEnvironment(pair[0], pair[1])
-                }
-            }
-
-            val lwjglNativesDir = MobileRuntimeManager.resolveLwjglNativesDir(
-                execDataDir = execDataDir,
-                lwjglVersion = spec.lwjglVersion
-            )
-            val resolvPath = File(execDataDir, "resolv.conf").absolutePath
-            val scaledW = ((initialWidth * spec.resolutionScale.coerceIn(50, 100)) / 100).coerceAtLeast(640)
-            val scaledH = ((initialHeight * spec.resolutionScale.coerceIn(50, 100)) / 100).coerceAtLeast(360)
-            val cpuCores = Runtime.getRuntime().availableProcessors().coerceAtLeast(2)
-
-            val jreLibPaths = listOf(
-                "${spec.javaHomeDir}/lib/jli",
-                "${spec.javaHomeDir}/lib",
-                "${spec.javaHomeDir}/jre/lib/aarch64/jli",
-                "${spec.javaHomeDir}/jre/lib/aarch64",
-                lwjglNativesDir,
-                nativeLibDir
-            ).joinToString(":")
-
-            NativeGameBridge.nativeSetEnvironment("JAVA_HOME", spec.javaHomeDir)
-            NativeGameBridge.nativeSetEnvironment("HOME", spec.gameDir)
-            NativeGameBridge.nativeSetEnvironment("TMPDIR", cacheTmpDir)
-
-            val rendererSo = MobileRuntimeManager.resolveRendererLibraryPath(
-                execDataDir = execDataDir,
-                nativeLibDir = nativeLibDir,
-                backend = spec.rendererBackend
-            )
-
-            val fullJvmOpts = buildList {
-                addAll(spec.jvmArgs)
-                add("-XX:ActiveProcessorCount=$cpuCores")
-                add("-Djava.home=${spec.javaHomeDir}")
-                add("-Djava.io.tmpdir=$cacheTmpDir")
-                add("-Dio.netty.native.workdir=$cacheTmpDir")
-                add("-Dorg.lwjgl.system.SharedLibraryExtractPath=$cacheTmpDir")
-                add("-Dorg.lwjgl.librarypath=$lwjglNativesDir")
-                add("-Djna.tmpdir=$cacheTmpDir")
-                add("-Djna.boot.library.path=$nativeLibDir")
-                add("-Dorg.lwjgl.freetype.libname=$lwjglNativesDir/libfreetype.so")
-                add("-Dorg.lwjgl.spvc.libname=$nativeLibDir/libspirv-cross-c-shared.so")
-                add("-Dorg.lwjgl.shaderc.libname=$nativeLibDir/libshaderc.so")
-                add("-Dglfwstub.windowWidth=$scaledW")
-                add("-Dglfwstub.windowHeight=$scaledH")
-                add("-Dglfwstub.initEgl=false")
-                add("-Dext.net.resolvPath=$resolvPath")
-                add("-Duser.home=${spec.gameDir}")
-                add("-Duser.dir=${spec.gameDir}")
-                add("-Djava.library.path=$jreLibPaths")
-                add("-cp")
-                add(spec.classpath)
-            }.toTypedArray()
-
-            val rc = NativeGameBridge.nativeLaunchEmbeddedOpenJdk(
-                javaHome = spec.javaHomeDir,
-                nativeLibDir = nativeLibDir,
-                lwjglNativesDir = lwjglNativesDir,
-                rendererSoPath = rendererSo,
-                gameDir = spec.gameDir,
-                mainClass = spec.mainClass,
-                jvmOptions = fullJvmOpts,
-                gameArgs = spec.gameArgs.toTypedArray(),
-                logFile = logFile.absolutePath
-            )
-            jvmExitCode = rc
-            if (rc == 0) {
-                runCatching { sessionMarkerFile.delete() }
-            } else {
-                showLogOverlay = true
-            }
-        }
-    }
-
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-        // Zero-Duplication Android IME InputConnection Bridge (fixes Samsung/Gboard composing text duplication!)
-        AndroidView(
-            factory = { ctx ->
-                GameKeyboardInputView(ctx).also { keyboardViewRef = it }
-            },
-            modifier = Modifier.size(1.dp)
-        )
-
-        // Zero-Copy EGL ANativeWindow SurfaceView + Smart Menu Tap / 3D Camera Look Input!
-        AndroidView(
-            factory = { ctx ->
-                SurfaceView(ctx).apply {
-                    holder.addCallback(object : SurfaceHolder.Callback {
-                        override fun surfaceCreated(h: SurfaceHolder) {
-                            NativeGameBridge.nativeAttachSurface(
-                                h.surface,
-                                width.coerceAtLeast(1280),
-                                height.coerceAtLeast(720),
-                                spec.resolutionScale
-                            )
-                            surfaceReady = true
-                        }
-
-                        override fun surfaceChanged(h: SurfaceHolder, format: Int, w: Int, hgt: Int) {
-                            NativeGameBridge.nativeAttachSurface(
-                                h.surface,
-                                w.coerceAtLeast(320),
-                                hgt.coerceAtLeast(240),
-                                spec.resolutionScale
-                            )
-                            surfaceReady = true
-                        }
-
-                        override fun surfaceDestroyed(h: SurfaceHolder) {
-                            NativeGameBridge.nativeAttachSurface(null, 0, 0, 100)
-                        }
-                    })
-                }
-            },
-            modifier = Modifier
-                .fillMaxSize()
-                .pointerInput(resFactor) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        val grabbed = NativeGameBridge.nativeIsCursorGrabbed()
-                        var totalMove = 0f
-
-                        if (!grabbed) {
-                            // Menu / Inventory mode: position cursor directly under finger
-                            onTouchSetCursor(down.position.x * resFactor, down.position.y * resFactor)
-                            NativeGameBridge.nativePushMouseButton(GlfwKeys.MOUSE_LEFT, true)
-                        }
-
-                        do {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
-                            if (change != null && change.pressed) {
-                                val delta = change.positionChange()
-                                totalMove += abs(delta.x) + abs(delta.y)
-                                if (grabbed) {
-                                    if (delta.x != 0f || delta.y != 0f) {
-                                        onPointerDelta(delta.x * 1.35f, delta.y * 1.35f)
-                                    }
-                                } else {
-                                    onTouchSetCursor(change.position.x * resFactor, change.position.y * resFactor)
-                                }
-                                change.consume()
-                            }
-                        } while (event.changes.any { it.pressed })
-
-                        if (!grabbed) {
-                            NativeGameBridge.nativePushMouseButton(GlfwKeys.MOUSE_LEFT, false)
-                        } else if (totalMove < 12f) {
-                            // Short tap in 3D world triggers right-click / use
-                            NativeGameBridge.nativePushMouseButton(GlfwKeys.MOUSE_RIGHT, true)
-                            NativeGameBridge.nativePushMouseButton(GlfwKeys.MOUSE_RIGHT, false)
-                        }
-                    }
-                }
-        )
-
+    // Transparent Box — ZERO opaque background quad drawn on Skia RenderThread!
+    Box(modifier = Modifier.fillMaxSize()) {
         // Top Performance Telemetry Pill Bar
         Row(
             modifier = Modifier
@@ -490,16 +548,8 @@ private fun IsolatedGameScreen(
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold
             )
-            if (pinnedCores > 0) {
-                Text(
-                    text = "CORES: $pinnedCores",
-                    color = Color(0xFF38BDF8),
-                    fontSize = 10.sp,
-                    fontFamily = FontFamily.Monospace
-                )
-            }
             TextButton(
-                onClick = { toggleSoftKeyboard() },
+                onClick = onToggleKeyboard,
                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                 modifier = Modifier.height(22.dp)
             ) {
@@ -513,7 +563,7 @@ private fun IsolatedGameScreen(
                 Text(if (hudVisible) "Hide HUD" else "Show HUD", fontSize = 10.sp, color = Color.White)
             }
             TextButton(
-                onClick = { showLogOverlay = !showLogOverlay },
+                onClick = { onSetShowLogOverlay(!showLogOverlay) },
                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                 modifier = Modifier.height(22.dp)
             ) {
@@ -537,12 +587,12 @@ private fun IsolatedGameScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     HudTapKey("ESC", hudScale) { tapKey(GlfwKeys.KEY_ESCAPE) }
-                    HudTapKey("KB", hudScale) { toggleSoftKeyboard() }
+                    HudTapKey("KB", hudScale) { onToggleKeyboard() }
                     HudTapKey("F3", hudScale) { tapKey(GlfwKeys.KEY_F3) }
                     HudTapKey("F5", hudScale) { tapKey(GlfwKeys.KEY_F5) }
                     HudTapKey("CHAT", hudScale) {
                         tapKey(GlfwKeys.KEY_T)
-                        toggleSoftKeyboard()
+                        onToggleKeyboard()
                     }
                     HudTapKey("TAB", hudScale) { tapKey(GlfwKeys.KEY_TAB) }
                     HudTapKey("DROP", hudScale) { tapKey(GlfwKeys.KEY_Q) }
@@ -655,7 +705,7 @@ private fun IsolatedGameScreen(
                             fontSize = 14.sp
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { showLogOverlay = false }) {
+                            OutlinedButton(onClick = { onSetShowLogOverlay(false) }) {
                                 Text("Close Overlay", fontSize = 12.sp)
                             }
                             Button(

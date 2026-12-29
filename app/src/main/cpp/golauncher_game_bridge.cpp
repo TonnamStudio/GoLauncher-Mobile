@@ -10,7 +10,10 @@
 #include <pthread.h>
 #include <sched.h>
 #include <signal.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -81,6 +84,9 @@ std::string g_lwjgl_natives_dir;
 std::string g_jre_lib_dir;
 std::string g_runtime_log_path;
 std::mutex g_log_mutex;
+FILE* g_log_fp = nullptr;
+char g_log_buf[16384];
+uint64_t g_log_lines_since_flush = 0;
 
 std::mutex g_window_mutex;
 ANativeWindow* g_active_window = nullptr;
@@ -120,12 +126,30 @@ GLFW_invoke_MouseButton_func g_cb_MouseButton = nullptr;
 GLFW_invoke_Scroll_func g_cb_Scroll = nullptr;
 
 void append_runtime_log(const std::string& line) {
-    LOGI("%s", line.c_str());
+    // Only forward GoLauncherEngine / errors / warnings to logcat to avoid logd IPC stalls during gameplay!
+    if (line.find("[GoLauncher") != std::string::npos ||
+        line.find("ERROR") != std::string::npos ||
+        line.find("Exception") != std::string::npos ||
+        line.find("Fatal") != std::string::npos) {
+        LOGI("%s", line.c_str());
+    }
     std::lock_guard<std::mutex> lock(g_log_mutex);
-    if (!g_runtime_log_path.empty()) {
-        std::ofstream out(g_runtime_log_path, std::ios::app);
-        if (out.is_open()) {
-            out << line << "\n";
+    if (!g_log_fp && !g_runtime_log_path.empty()) {
+        g_log_fp = std::fopen(g_runtime_log_path.c_str(), "a");
+        if (g_log_fp) {
+            std::setvbuf(g_log_fp, g_log_buf, _IOFBF, sizeof(g_log_buf));
+        }
+    }
+    if (g_log_fp) {
+        std::fwrite(line.data(), 1, line.size(), g_log_fp);
+        std::fputc('\n', g_log_fp);
+        g_log_lines_since_flush++;
+        if (g_log_lines_since_flush >= 32 ||
+            line.find("ERROR") != std::string::npos ||
+            line.find("Exception") != std::string::npos ||
+            line.find("[GoLauncher") != std::string::npos) {
+            std::fflush(g_log_fp);
+            g_log_lines_since_flush = 0;
         }
     }
 }
@@ -234,7 +258,59 @@ struct GlWindowBundle {
 
 EGLDisplay g_egl_display = EGL_NO_DISPLAY;
 thread_local GlWindowBundle* g_current_bundle = nullptr;
-bool g_force_vsync = true;
+bool g_force_vsync = false;
+
+// ============================================================================
+// Android ADPF (PerformanceHintManager NDK API — Android 12+ / API 31+)
+// Tells Snapdragon/Samsung/Dimensity schedulers to keep CPU & GPU clocks high!
+// ============================================================================
+struct APerformanceHintManager;
+struct APerformanceHintSession;
+using APerformanceHint_getManager_t = APerformanceHintManager* (*)();
+using APerformanceHint_createSession_t = APerformanceHintSession* (*)(
+    APerformanceHintManager*, const int32_t*, size_t, int64_t);
+using APerformanceHint_reportActualWorkDuration_t = int (*)(APerformanceHintSession*, int64_t);
+using APerformanceHint_closeSession_t = void (*)(APerformanceHintSession*);
+
+APerformanceHint_reportActualWorkDuration_t g_adpf_report = nullptr;
+APerformanceHint_closeSession_t g_adpf_close = nullptr;
+APerformanceHintSession* g_adpf_session = nullptr;
+int64_t g_last_frame_ns = 0;
+
+static inline int64_t monotonic_now_ns() {
+    struct timespec ts{};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return static_cast<int64_t>(ts.tv_sec) * 1000000000LL + static_cast<int64_t>(ts.tv_nsec);
+}
+
+void init_adpf_render_session() {
+    if (g_adpf_session) return;
+    void* android_h = dlopen("libandroid.so", RTLD_LAZY | RTLD_LOCAL);
+    if (!android_h) return;
+
+    auto get_mgr = reinterpret_cast<APerformanceHint_getManager_t>(
+        dlsym(android_h, "APerformanceHint_getManager"));
+    auto create_sess = reinterpret_cast<APerformanceHint_createSession_t>(
+        dlsym(android_h, "APerformanceHint_createSession"));
+    g_adpf_report = reinterpret_cast<APerformanceHint_reportActualWorkDuration_t>(
+        dlsym(android_h, "APerformanceHint_reportActualWorkDuration"));
+    g_adpf_close = reinterpret_cast<APerformanceHint_closeSession_t>(
+        dlsym(android_h, "APerformanceHint_closeSession"));
+
+    if (!get_mgr || !create_sess || !g_adpf_report) return;
+    APerformanceHintManager* mgr = get_mgr();
+    if (!mgr) return;
+
+    int32_t tid = static_cast<int32_t>(syscall(SYS_gettid));
+    // Target 8.33 ms (120 FPS) so Android scheduler & GPU DVFS boost Prime/Big cores + GPU clocks!
+    constexpr int64_t kTarget120FpsNs = 8333333LL;
+    g_adpf_session = create_sess(mgr, &tid, 1, kTarget120FpsNs);
+    if (g_adpf_session) {
+        g_last_frame_ns = monotonic_now_ns();
+        append_runtime_log("[GoLauncherPerf] Android ADPF 120Hz PerformanceHint session active for Render Thread (tid=" +
+                           std::to_string(tid) + ")");
+    }
+}
 
 EGLBoolean (*eglMakeCurrent_p)(EGLDisplay, EGLSurface, EGLSurface, EGLContext) = nullptr;
 EGLBoolean (*eglDestroyContext_p)(EGLDisplay, EGLContext) = nullptr;
@@ -269,12 +345,18 @@ bool load_egl_dispatch() {
         if (!handle) {
             handle = dlopen(custom_egl, RTLD_NOW | RTLD_GLOBAL);
         }
-        if (handle) {
+        if (handle && dlsym(handle, "eglGetDisplay") != nullptr) {
             append_runtime_log(std::string("[GoLauncherEGL] Bound custom EGL provider: ") + custom_egl);
         } else {
-            const char* err = dlerror();
-            append_runtime_log(std::string("[GoLauncherEGL] Custom EGL fallback to system libEGL.so: ") +
-                               (err ? err : "unknown"));
+            if (handle) {
+                append_runtime_log(std::string("[GoLauncherEGL] ") + custom_egl +
+                                   " does not export eglGetDisplay; binding system libEGL.so");
+                handle = nullptr;
+            } else {
+                const char* err = dlerror();
+                append_runtime_log(std::string("[GoLauncherEGL] Custom EGL fallback to system libEGL.so: ") +
+                                   (err ? err : "unknown"));
+            }
         }
     }
     if (!handle) {
@@ -421,7 +503,9 @@ int pin_current_thread_to_performance_cores() {
     int pinned_count = 0;
 
     if (peak_khz > 0) {
-        const long threshold = static_cast<long>(peak_khz * 0.72);
+        // Include ALL Prime + Big performance cores (>= 65% of peak) so the render thread
+        // never gets trapped on a single saturated core, while avoiding slow little cores!
+        const long threshold = static_cast<long>(peak_khz * 0.65);
         for (const auto& c : cpus) {
             if (c.max_khz >= threshold) {
                 CPU_SET(c.cpu_id, &mask);
@@ -429,7 +513,9 @@ int pin_current_thread_to_performance_cores() {
             }
         }
     }
-    if (pinned_count == 0) {
+    if (pinned_count < 2) {
+        CPU_ZERO(&mask);
+        pinned_count = 0;
         for (int i = num_cpus / 2; i < num_cpus; ++i) {
             CPU_SET(i, &mask);
             ++pinned_count;
@@ -517,6 +603,12 @@ void flush_logs_on_process_exit() {
     // Give the background pipe reader thread 180ms to write any final Java stack trace to disk
     usleep(180000);
     append_runtime_log("[GoLauncherEngine] Native ':game' process exiting (atexit flush complete).");
+    std::lock_guard<std::mutex> lock(g_log_mutex);
+    if (g_log_fp) {
+        std::fflush(g_log_fp);
+        std::fclose(g_log_fp);
+        g_log_fp = nullptr;
+    }
 }
 
 void start_stdio_logger() {
@@ -625,8 +717,20 @@ GL_EXPORT int pojavInit() {
     int h = g_saved_height.load(std::memory_order_acquire);
     notify_glfw_monitor_size(w, h);
 
+    // Boost ONLY the Minecraft Render Thread priority & Big/Prime affinity (leaving all GC/JIT/Chunk threads free on ALL cores!)
+    setpriority(PRIO_PROCESS, 0, -10);
+    init_adpf_render_session();
+    const char* pin_env = std::getenv("GOLAUNCHER_PIN_RENDER_THREAD");
+    if (!pin_env || std::strcmp(pin_env, "0") != 0) {
+        int pinned = pin_current_thread_to_performance_cores();
+        if (pinned > 0) {
+            append_runtime_log("[GoLauncherPerf] Boosted Render Thread priority (nice -10) & pinned to " +
+                               std::to_string(pinned) + " Prime/Big cores (background threads unpinned on all cores)");
+        }
+    }
+
     const char* vsync_env = std::getenv("FORCE_VSYNC");
-    g_force_vsync = (!vsync_env || std::strcmp(vsync_env, "false") != 0);
+    g_force_vsync = (vsync_env && std::strcmp(vsync_env, "true") == 0);
 
     if (!load_egl_dispatch()) {
         return 0;
@@ -654,7 +758,17 @@ GL_EXPORT void* pojavCreateContext(void* context_src) {
     }
 
     auto* bundle = new GlWindowBundle();
-    const EGLint cfg_attrs[] = {
+    const EGLint cfg_attrs_es3[] = {
+        EGL_RED_SIZE, 8,
+        EGL_GREEN_SIZE, 8,
+        EGL_BLUE_SIZE, 8,
+        EGL_ALPHA_SIZE, 8,
+        EGL_DEPTH_SIZE, 24,
+        EGL_SURFACE_TYPE, EGL_WINDOW_BIT | EGL_PBUFFER_BIT,
+        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
+        EGL_NONE
+    };
+    const EGLint cfg_attrs_es2[] = {
         EGL_RED_SIZE, 8,
         EGL_GREEN_SIZE, 8,
         EGL_BLUE_SIZE, 8,
@@ -665,7 +779,8 @@ GL_EXPORT void* pojavCreateContext(void* context_src) {
         EGL_NONE
     };
     EGLint num_configs = 0;
-    if (!eglChooseConfig_p(g_egl_display, cfg_attrs, &bundle->config, 1, &num_configs) || num_configs == 0) {
+    if ((!eglChooseConfig_p(g_egl_display, cfg_attrs_es3, &bundle->config, 1, &num_configs) || num_configs == 0) &&
+        (!eglChooseConfig_p(g_egl_display, cfg_attrs_es2, &bundle->config, 1, &num_configs) || num_configs == 0)) {
         append_runtime_log("[GoLauncherEGL] ERROR: eglChooseConfig found 0 matching configs");
         delete bundle;
         return nullptr;
@@ -686,11 +801,26 @@ GL_EXPORT void* pojavCreateContext(void* context_src) {
     auto* share_bundle = static_cast<GlWindowBundle*>(context_src);
     EGLContext share_ctx = share_bundle ? share_bundle->context : EGL_NO_CONTEXT;
 
+    // Try EGL_CONTEXT_OPENGL_NO_ERROR_KHR (0x31B3) first so Adreno/Mali GPU driver skips internal GL error validation!
+    constexpr EGLint kEglContextOpenGlNoErrorKhr = 0x31B3;
+    const EGLint ctx_attrs_noerr[] = {
+        EGL_CONTEXT_CLIENT_VERSION, es_ver,
+        kEglContextOpenGlNoErrorKhr, EGL_TRUE,
+        EGL_NONE
+    };
     const EGLint ctx_attrs_primary[] = {EGL_CONTEXT_CLIENT_VERSION, es_ver, EGL_NONE};
-    bundle->context = eglCreateContext_p(g_egl_display, bundle->config, share_ctx, ctx_attrs_primary);
-    if (bundle->context == EGL_NO_CONTEXT && es_ver == 3) {
-        const EGLint ctx_attrs_fallback[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
-        bundle->context = eglCreateContext_p(g_egl_display, bundle->config, share_ctx, ctx_attrs_fallback);
+    bundle->context = eglCreateContext_p(g_egl_display, bundle->config, share_ctx, ctx_attrs_noerr);
+    if (bundle->context != EGL_NO_CONTEXT) {
+        append_runtime_log("[GoLauncherEGL] Created ARM64 OpenGL/GLES3 NO_ERROR context successfully");
+    } else {
+        bundle->context = eglCreateContext_p(g_egl_display, bundle->config, share_ctx, ctx_attrs_primary);
+        if (bundle->context == EGL_NO_CONTEXT && es_ver == 3) {
+            const EGLint ctx_attrs_fallback[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
+            bundle->context = eglCreateContext_p(g_egl_display, bundle->config, share_ctx, ctx_attrs_fallback);
+        }
+        if (bundle->context != EGL_NO_CONTEXT) {
+            append_runtime_log("[GoLauncherEGL] Created ARM64 OpenGL/GLES context successfully");
+        }
     }
 
     if (bundle->context == EGL_NO_CONTEXT) {
@@ -698,7 +828,6 @@ GL_EXPORT void* pojavCreateContext(void* context_src) {
         delete bundle;
         return nullptr;
     }
-    append_runtime_log("[GoLauncherEGL] Created ARM64 OpenGL/GLES context successfully");
     return bundle;
 }
 
@@ -720,11 +849,17 @@ GL_EXPORT void pojavMakeCurrent(void* window) {
     }
     if (eglMakeCurrent_p(g_egl_display, bundle->surface, bundle->surface, bundle->context) == EGL_TRUE) {
         g_current_bundle = bundle;
+        if (eglSwapInterval_p && !g_force_vsync) {
+            eglSwapInterval_p(g_egl_display, 0);
+        }
     } else {
         append_runtime_log("[GoLauncherEGL] WARNING: eglMakeCurrent failed, rebuilding surface");
         rebuild_bundle_surface(bundle);
         if (eglMakeCurrent_p(g_egl_display, bundle->surface, bundle->surface, bundle->context) == EGL_TRUE) {
             g_current_bundle = bundle;
+            if (eglSwapInterval_p && !g_force_vsync) {
+                eglSwapInterval_p(g_egl_display, 0);
+            }
         }
     }
 }
@@ -732,12 +867,17 @@ GL_EXPORT void pojavMakeCurrent(void* window) {
 GL_EXPORT void pojavSwapBuffers() {
     if (!g_current_bundle || g_egl_display == EGL_NO_DISPLAY) return;
 
-    const uint64_t latest_gen = g_surface_generation.load(std::memory_order_acquire);
-    if (g_current_bundle->surface_generation != latest_gen ||
-        (g_current_bundle->is_pbuffer && g_active_window != nullptr)) {
+    const uint64_t latest_gen = g_surface_generation.load(std::memory_order_relaxed);
+    if (__builtin_expect(
+            g_current_bundle->surface_generation != latest_gen ||
+                (g_current_bundle->is_pbuffer && g_active_window != nullptr),
+            0)) {
         eglMakeCurrent_p(g_egl_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
         rebuild_bundle_surface(g_current_bundle);
         eglMakeCurrent_p(g_egl_display, g_current_bundle->surface, g_current_bundle->surface, g_current_bundle->context);
+        if (eglSwapInterval_p && !g_force_vsync) {
+            eglSwapInterval_p(g_egl_display, 0);
+        }
     }
 
     if (g_current_bundle->surface != EGL_NO_SURFACE) {
@@ -746,6 +886,15 @@ GL_EXPORT void pojavSwapBuffers() {
                 eglMakeCurrent_p(g_egl_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
                 rebuild_bundle_surface(g_current_bundle);
                 eglMakeCurrent_p(g_egl_display, g_current_bundle->surface, g_current_bundle->surface, g_current_bundle->context);
+            }
+        }
+        // Report actual frame time to Android ADPF so Snapdragon/Mali DVFS stays boosted!
+        if (g_adpf_session && g_adpf_report) {
+            int64_t now = monotonic_now_ns();
+            int64_t dur = now - g_last_frame_ns;
+            g_last_frame_ns = now;
+            if (dur > 500000LL && dur < 200000000LL) {
+                g_adpf_report(g_adpf_session, dur);
             }
         }
     }
@@ -758,6 +907,10 @@ GL_EXPORT void pojavSwapInterval(int interval) {
 }
 
 GL_EXPORT void pojavTerminate() {
+    if (g_adpf_session && g_adpf_close) {
+        g_adpf_close(g_adpf_session);
+        g_adpf_session = nullptr;
+    }
     if (g_egl_display != EGL_NO_DISPLAY && eglMakeCurrent_p) {
         eglMakeCurrent_p(g_egl_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     }

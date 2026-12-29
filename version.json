@@ -1,8 +1,8 @@
 {
-    "version":  "1.0.14",
-    "title":  "GoLauncher Mobile 1.0.14",
-    "notes":  "GoLauncher Mobile 1.0.14: Added 1-Click Google Drive Cloud Sync (PC \u003c-\u003e Mobile) with full settings, mod configs, map data \u0026 optional Worlds sync.",
-    "publishedAt":  "2026-12-27",
-    "assetName":  "GoLauncher-Mobile_1.0.14_arm64-v8a.apk",
-    "apkUrl":  "https://github.com/TonnamStudio/GoLauncher-Mobile/raw/main/apk/GoLauncher-Mobile_1.0.14_arm64-v8a.apk"
+    "version":  "1.1.0",
+    "title":  "GoLauncher Mobile 1.1.0",
+    "notes":  "GoLauncher Mobile 1.1.0: Major Mobile FPS Overhaul - Zero-Skia Native SurfaceView, Android ADPF 120Hz CPU/GPU Boost, EGL NO_ERROR/ES3, MobileGlues v2.0.1.1 (ignoreError=2 + 128MB shader cache + TimerQuery OFF), bundled LTW renderer, uncapped VSync, 120Hz unlock, Render-Thread-only core pinning, buffered stdio logger, Zero-Barrier ParallelGC + C2 JIT + LWJGL NoChecks.",
+    "publishedAt":  "2026-12-29",
+    "assetName":  "GoLauncher-Mobile_1.1.0_arm64-v8a.apk",
+    "apkUrl":  "https://github.com/TonnamStudio/GoLauncher-Mobile/raw/main/apk/GoLauncher-Mobile_1.1.0_arm64-v8a.apk"
 }

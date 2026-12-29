@@ -6,6 +6,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::fs;
 use std::path::PathBuf;
+use std::time::Duration;
 
 pub const DEFAULT_MOBILE_GITHUB_REPO: &str = "TonnamStudio/GoLauncher-Mobile";
 
@@ -61,6 +62,7 @@ async fn check_repo_version_json(
     let resp = client
         .get(&raw_url)
         .header("Cache-Control", "no-cache")
+        .timeout(Duration::from_secs(12))
         .send()
         .await
         .ok()?;
@@ -125,6 +127,8 @@ pub async fn check_github_mobile_update(
         client
             .get(&api_url)
             .header("Accept", "application/vnd.github+json")
+            .header("Cache-Control", "no-cache")
+            .timeout(Duration::from_secs(12))
             .send(),
         check_repo_version_json(client, repo, &current)
     );
@@ -235,6 +239,16 @@ pub async fn download_apk_update(
         })
         .collect();
     let apk_path = updates_dir.join(&safe_name);
+    if apk_path.exists() {
+        let _ = fs::remove_file(&apk_path);
+    }
+
+    let ts = chrono::Utc::now().timestamp_millis();
+    let fresh_url = if download_url.contains('?') {
+        format!("{download_url}&t={ts}")
+    } else {
+        format!("{download_url}?t={ts}")
+    };
 
     download_single_file_with_progress(
         progress,
@@ -243,7 +257,7 @@ pub async fn download_apk_update(
         "Updating GoLauncher Mobile",
         &safe_name,
         &DownloadTaskItem {
-            url: download_url.to_string(),
+            url: fresh_url,
             dest: apk_path.clone(),
             sha1: None,
             sha512: None,
