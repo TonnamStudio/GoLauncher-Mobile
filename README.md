@@ -12,7 +12,7 @@
 [![Engine](https://img.shields.io/badge/Core-Rust%20ARM64%20%2B%20NDK%20C%2B%2B17%20%2B%20Compose-f59e0b?style=for-the-badge)](https://github.com/TonnamStudio/GoLauncher-Mobile)
 [![Support](https://img.shields.io/badge/Support-Donate%20%E2%9D%A4-ec4899?style=for-the-badge)](https://ezdn.link/tonnamlnwza007)
 
-[**⬇ Download GoLauncher Mobile 1.1.0 (.apk)**](https://github.com/TonnamStudio/GoLauncher-Mobile/raw/main/apk/GoLauncher-Mobile_1.1.0_arm64-v8a.apk) · [**GitHub Releases**](https://github.com/TonnamStudio/GoLauncher-Mobile/releases) · [**GoLauncher PC**](https://github.com/TonnamStudio/GoLauncher) · [**💖 Support / Donate**](https://ezdn.link/tonnamlnwza007)
+[**⬇ Download GoLauncher Mobile 1.1.0 (.apk)**](https://github.com/TonnamStudio/GoLauncher-Mobile/raw/main/apk/GoLauncher-Mobile_1.1.0_arm64-v8a.apk) · [**GitHub Releases**](https://github.com/TonnamStudio/GoLauncher-Mobile/releases) · [**GoLauncher PC**](https://github.com/TonnamStudio/GoLauncher) · [**💖 Support / Donate THB Only**](https://ezdn.link/tonnamlnwza007)
 
 </div>
 
